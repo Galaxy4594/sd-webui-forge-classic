@@ -25,6 +25,7 @@ class ScriptRescaleCFG(scripts.ScriptBuiltinUI):
             maximum=1.0,
             step=0.05,
             label="Rescale CFG",
+            info="Softens over-saturated / burnt colors on v-pred models (try 0.5–0.7; 0 disables)",
             elem_id=f"{'img2img' if is_img2img else 'txt2img'}_rescale_cfg_scale",
             scale=4,
         )

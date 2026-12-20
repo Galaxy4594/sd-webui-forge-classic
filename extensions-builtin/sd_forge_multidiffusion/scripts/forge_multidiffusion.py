@@ -18,14 +18,14 @@ class MultiDiffusionForForge(scripts.Script):
 
     def ui(self, *args, **kwargs):
         with InputAccordion(False, label=self.title()) as enabled:
-            method = gr.Radio(label="Method", choices=("MultiDiffusion", "Mixture of Diffusers"), value="Mixture of Diffusers")
+            method = gr.Radio(label="Method", choices=("MultiDiffusion", "Mixture of Diffusers"), value="Mixture of Diffusers", info="Mixture of Diffusers blends tile seams more smoothly; MultiDiffusion averages tiles")
             with gr.Row():
-                tile_width = gr.Slider(label="Tile Width", minimum=256, maximum=2048, step=64, value=768, elem_id=self.elem_id("tile_width"))
+                tile_width = gr.Slider(label="Tile Width", minimum=256, maximum=2048, step=64, value=768, elem_id=self.elem_id("tile_width"), tooltip="Width of each latent diffusion tile (pixels)")
                 detect_size = ToolButton(value=detect_image_size_symbol, elem_id=self.elem_id("detect_size"), tooltip="Auto detect size from image")
-                tile_height = gr.Slider(label="Tile Height", minimum=256, maximum=2048, step=64, value=768, elem_id=self.elem_id("tile_height"))
+                tile_height = gr.Slider(label="Tile Height", minimum=256, maximum=2048, step=64, value=768, elem_id=self.elem_id("tile_height"), tooltip="Height of each latent diffusion tile (pixels)")
             with gr.Row():
-                tile_overlap = gr.Slider(label="Tile Overlap", minimum=0, maximum=1024, step=16, value=64, elem_id=self.elem_id("tile_overlap"))
-                tile_batch_size = gr.Slider(label="Tile Batch Size", minimum=1, maximum=8, step=1, value=1, elem_id=self.elem_id("tile_batch_size"))
+                tile_overlap = gr.Slider(label="Tile Overlap", minimum=0, maximum=1024, step=16, value=64, elem_id=self.elem_id("tile_overlap"), tooltip="Overlap between adjacent tiles (pixels) to hide seams")
+                tile_batch_size = gr.Slider(label="Tile Batch Size", minimum=1, maximum=8, step=1, value=1, elem_id=self.elem_id("tile_batch_size"), tooltip="Number of tiles processed at once (1 uses the least VRAM)")
 
         detect_size.click(
             fn=lambda w, h: (w or gr.skip(), h or gr.skip()),

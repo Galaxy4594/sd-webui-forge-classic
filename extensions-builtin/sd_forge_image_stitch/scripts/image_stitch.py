@@ -14,13 +14,13 @@ from modules.ui_components import FormRow, InputAccordion
 _edit = "Flux.1-Kontext, Flux.2-Klein, Qwen-Image-Edit, Qwen-Image-2.1, Anima Edit, Krea2 Edit, Moss Image Edit"
 
 t2i_info = f"""
-For <span title="{_edit}"><b><ins>Edit Models</ins></b></span>: Use in <b>txt2img</b> to achieve the effect of empty latent with custom resolution<br>
+For <span title="{_edit}"><b><ins>Edit Models (?)</ins></b></span>: Use in <b>txt2img</b> to achieve the effect of empty latent with custom resolution<br>
 For <b>Wan 2.2 I2V</b>: Use in <b>txt2img</b> to set as the Last Frame to achieve LastFrameToVideo<br>
 <b>Note:</b> This doesn't actually stitch the images ; <b>Tip:</b> Use the "Image to Upload" to paste images
 """
 
 i2i_info = f"""
-For <span title="{_edit}"><b><ins>Edit Models</ins></b></span>: Use in <b>img2img</b> to achieve the effect of multiple input images<br>
+For <span title="{_edit}"><b><ins>Edit Models (?)</ins></b></span>: Use in <b>img2img</b> to achieve the effect of multiple input images<br>
 For <b>Wan 2.2 I2V</b>: Use in <b>img2img</b> to set as the Last Frame to achieve FirstLastFrameToVideo<br>
 <b>Note:</b> This doesn't actually stitch the images ; <b>Tip:</b> Use the "Image to Upload" to paste images
 """
@@ -80,10 +80,10 @@ class ImageStitch(scripts.Script):
                     show_share_button=False,
                 )
                 with gr.Column():
-                    btn_upload = gr.Button("Append Pasted Image")
-                    btn_replace = gr.Button("Replace Selected Image")
-                    btn_delete = gr.Button("Delete Selected Image", variant="stop")
-                    btn_clear = gr.Button("Clear All References", variant="stop")
+                    btn_upload = gr.Button("Append Pasted Image", elem_id=self.elem_id("btn_upload"), tooltip="Add the pasted/uploaded image to the reference gallery")
+                    btn_replace = gr.Button("Replace Selected Image", elem_id=self.elem_id("btn_replace"), tooltip="Replace the currently selected gallery image with the uploaded image")
+                    btn_delete = gr.Button("Delete Selected Image", variant="stop", elem_id=self.elem_id("btn_delete"), tooltip="Remove the currently selected image from the gallery")
+                    btn_clear = gr.Button("Clear All References", variant="stop", elem_id=self.elem_id("btn_clear"), tooltip="Remove all reference images from the gallery")
 
         def _upload(gallery: list[tuple[Image.Image, str]], image: Image.Image):
             if not image:

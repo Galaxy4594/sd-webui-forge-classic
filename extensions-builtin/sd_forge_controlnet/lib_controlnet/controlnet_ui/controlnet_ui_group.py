@@ -323,6 +323,7 @@ class ControlNetUiGroup:
                 label="Pixel Perfect",
                 value=self.default_unit.pixel_perfect,
                 elem_id=f"{elem_id_tabname}_{tabname}_controlnet_pixel_perfect_checkbox",
+                tooltip="Automatically match preprocessor resolution to the output image size",
             )
             self.preprocessor_preview = gr.Checkbox(
                 label="Allow Preview",
@@ -330,6 +331,7 @@ class ControlNetUiGroup:
                 elem_classes=["cnet-allow-preview"],
                 elem_id=preview_check_elem_id,
                 visible=not self.is_img2img,
+                tooltip="Display the preprocessed control map next to the input image",
             )
             self.mask_upload = gr.Checkbox(
                 label="Use Mask",
@@ -337,6 +339,7 @@ class ControlNetUiGroup:
                 elem_classes=["cnet-mask-upload"],
                 elem_id=f"{elem_id_tabname}_{tabname}_controlnet_mask_upload_checkbox",
                 visible=not self.is_img2img,
+                tooltip="Upload or draw a mask to restrict where ControlNet applies",
             )
             self.use_preview_as_input = gr.Checkbox(
                 label="Preview as Input",
@@ -363,6 +366,7 @@ class ControlNetUiGroup:
                 value="All",
                 elem_id=f"{elem_id_tabname}_{tabname}_controlnet_type_filter_radio",
                 elem_classes="controlnet_control_type_filter_group",
+                tooltip="Filter available preprocessors and models by control category",
             )
 
         with gr.Row(elem_classes=["controlnet_preprocessor_model", "controlnet_row"]):
@@ -371,6 +375,7 @@ class ControlNetUiGroup:
                 label=f"Preprocessor",
                 value=self.default_unit.module,
                 elem_id=f"{elem_id_tabname}_{tabname}_controlnet_preprocessor_dropdown",
+                tooltip="Preprocessor that extracts guidance (edges, depth, pose, CLIP features) from your input image",
             )
             self.trigger_preprocessor = ToolButton(
                 value=ControlNetUiGroup.trigger_symbol,
@@ -384,6 +389,7 @@ class ControlNetUiGroup:
                 label=f"Model",
                 value=self.default_unit.model,
                 elem_id=f"{elem_id_tabname}_{tabname}_controlnet_model_dropdown",
+                tooltip="ControlNet / IP-Adapter model file that applies the preprocessed guidance",
             )
             self.refresh_models = ToolButton(
                 value=ControlNetUiGroup.refresh_symbol,
@@ -401,6 +407,7 @@ class ControlNetUiGroup:
                 step=0.05,
                 elem_id=f"{elem_id_tabname}_{tabname}_controlnet_control_weight_slider",
                 elem_classes="controlnet_control_weight_slider",
+                tooltip="How strongly this ControlNet unit influences generation (default 1.0)",
             )
             self.timestep_range = RangeSlider(
                 label="Timestep Range",
@@ -409,6 +416,7 @@ class ControlNetUiGroup:
                 value=(self.default_unit.guidance_start, self.default_unit.guidance_end),
                 elem_id=f"{elem_id_tabname}_{tabname}_controlnet_control_step_slider",
                 elem_classes="controlnet_control_step_slider",
+                tooltip="Start and end fraction of sampling steps where this unit is active",
             )
             self.guidance_start = gr.State(self.default_unit.guidance_start)
             self.guidance_end = gr.State(self.default_unit.guidance_end)
@@ -451,6 +459,7 @@ class ControlNetUiGroup:
             label="Control Mode",
             elem_id=f"{elem_id_tabname}_{tabname}_controlnet_control_mode_radio",
             elem_classes="controlnet_control_mode_radio",
+            tooltip="Balance between prompt adherence and strict control adherence",
         )
 
         self.resize_mode = gr.Radio(
@@ -460,6 +469,7 @@ class ControlNetUiGroup:
             elem_id=f"{elem_id_tabname}_{tabname}_controlnet_resize_mode_radio",
             elem_classes="controlnet_resize_mode_radio",
             visible=not self.is_img2img,
+            tooltip="How the input control image is fitted to the generation resolution",
         )
 
         self.hr_option = gr.Radio(
@@ -469,6 +479,7 @@ class ControlNetUiGroup:
             elem_id=f"{elem_id_tabname}_{tabname}_controlnet_hr_option_radio",
             elem_classes="controlnet_hr_option_radio",
             visible=False,
+            tooltip="Choose whether this ControlNet runs on the base pass, Hires. fix pass, or both",
         )
 
         unit_args = (

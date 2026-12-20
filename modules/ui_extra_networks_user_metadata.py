@@ -85,7 +85,7 @@ class UserMetadataEditor:
             if preview_format.lower() in (".mp4", ".webm"):
                 preview = f'<video src="{html.escape(preview_url)}" class="preview" autoplay loop muted playsinline></video>'
             else:
-                preview = f'<img src="{html.escape(preview_url)}" class="preview">'
+                preview = f'<img src="{html.escape(preview_url)}" alt="{html.escape(item.get("name", "Preview"))}" class="preview">'
 
         return f'<div class="card standalone-card-preview">{preview}</div>'
 

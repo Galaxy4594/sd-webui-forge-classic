@@ -24,6 +24,7 @@ class ScriptMahiro(scripts.ScriptBuiltinUI):
         enable = gr.Checkbox(
             value=False,
             label="MaHiRo",
+            info="Alternative CFG guidance that can improve prompt adherence and contrast",
             elem_id=f"{'img2img' if is_img2img else 'txt2img'}_enable_mahiro",
             scale=1,
         )

@@ -263,7 +263,7 @@ class ExtraNetworksPage:
             if preview_format.lower() in (".mp4", ".webm"):
                 background_image = f'<video src="{html.escape(preview)}" class="preview" loading="lazy" autoplay loop muted playsinline></video>'
             else:
-                background_image = f'<img src="{html.escape(preview)}" class="preview" loading="lazy">'
+                background_image = f'<img src="{html.escape(preview)}" alt="{html.escape(item.get("name", "Preview"))}" class="preview" loading="lazy">'
 
         onclick = item.get("onclick", None)
         if onclick is None:  # Textual Inversion / LoRA

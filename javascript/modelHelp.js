@@ -3,10 +3,14 @@
 
     onUiLoaded(() => {
         const modules = document.getElementById("setting_sd_modules");
+        if (!modules) return;
         const title = modules.querySelector("span");
+        if (!title) return;
 
         link = document.createElement("a");
         link.href = "https://github.com/Haoming02/sd-webui-forge-classic/wiki/Download-Models";
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
         link.title = "Where to get the modules?";
         link.textContent = "?";
 
@@ -25,7 +29,8 @@
 
         const preset = document.getElementById("forge_ui_preset")?.querySelector("input");
         if (preset == null) return;
-        if (["sd", "xl"].includes(preset.value)) {
+        const presetVal = (preset.value || "").toLowerCase();
+        if (["sd", "sd1", "xl", "sdxl"].includes(presetVal)) {
             link.style.visibility = "hidden";
             return;
         }

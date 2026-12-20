@@ -34,6 +34,16 @@ const titles = {
     "Upscale by": "Multiply the txt2img dimension by this ratio, to serve as the target dimension",
     "Resize width to": 'Resize image to this width; use "Upscale by" if 0',
     "Resize height to": 'Resize image to this height; use "Upscale by" if 0',
+
+    "UI Preset": "Selects recommended sampling defaults and remembered models for an architecture (SDXL, Flux, Qwen, etc.)",
+    "Checkpoint": "Main image generation model file",
+    "VAE / Text Encoder": "Additional companion modules (VAE, CLIP, T5, Qwen VL) required by architectures like Flux, Qwen, or Wan",
+    "Diffusion in Low Bits": "Storage quantization for the main model to save VRAM; leave on Automatic unless tuning memory or LoRA compatibility",
+    "Upscaler": "Method or upscaler model used to enlarge the image before the Hires. fix pass",
+    "Hires Checkpoint": "Optional different checkpoint to use for the Hires. fix pass",
+    "Hires VAE / Text Encoder": "Optional different VAE / Text Encoder modules for the Hires. fix pass",
+    "Hires sampling method": "Optional different sampler for the Hires. fix pass",
+    "Hires schedule type": "Optional different noise scheduler for the Hires. fix pass",
 };
 
 function updateTooltip(element) {

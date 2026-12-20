@@ -66,11 +66,11 @@ def make_checkpoint_manager_ui():
     choices: list[str] = sorted(ALL_PRESETS) if shared.cmd_opts.sort_preset else list(ALL_PRESETS)
     selected: str = next((p for p in choices if p == shared.opts.forge_preset), choices[0])
 
-    ui_forge_preset = gr.Dropdown(label="UI Preset", value=selected, choices=choices, elem_id="forge_ui_preset")
+    ui_forge_preset = gr.Dropdown(label="UI Preset", value=selected, choices=choices, elem_id="forge_ui_preset", tooltip="Architecture preset controlling default sampler, steps, CFG, and remembered models")
 
-    ui_checkpoint = gr.Dropdown(label="Checkpoint", value=None, choices=None, elem_id="setting_sd_model_checkpoint", elem_classes=["model_selection"])
+    ui_checkpoint = gr.Dropdown(label="Checkpoint", value=None, choices=None, elem_id="setting_sd_model_checkpoint", elem_classes=["model_selection"], tooltip="Main diffusion model checkpoint to load")
 
-    ui_vae = gr.Dropdown(label="VAE / Text Encoder", value=None, choices=None, multiselect=True, elem_id="setting_sd_modules", elem_classes=["model_selection"])
+    ui_vae = gr.Dropdown(label="VAE / Text Encoder", value=None, choices=None, multiselect=True, elem_id="setting_sd_modules", elem_classes=["model_selection"], tooltip="Companion VAE and Text Encoder modules (needed for Flux, Qwen, Wan, etc.; usually optional for SDXL)")
 
     def refresh_model_list():
         ckpt_list, vae_list = refresh_models()
@@ -80,7 +80,7 @@ def make_checkpoint_manager_ui():
     _event_refresh = refresh_button.click(fn=refresh_model_list, outputs=[ui_checkpoint, ui_vae], queue=False)
     _event_load = Context.root_block.load(fn=refresh_model_list, outputs=[ui_checkpoint, ui_vae], queue=False)
 
-    ui_forge_unet_dtype = gr.Dropdown(label="Diffusion in Low Bits", value=None, choices=list(forge_unet_storage_dtype_options.keys()), elem_id="forge_ui_dtype")
+    ui_forge_unet_dtype = gr.Dropdown(label="Diffusion in Low Bits", value=None, choices=list(forge_unet_storage_dtype_options.keys()), elem_id="forge_ui_dtype", tooltip="Quantize model weights in VRAM to save memory; Automatic is recommended for most setups")
 
     ui_checkpoint.input(checkpoint_change, inputs=[ui_checkpoint, ui_forge_preset], queue=False, show_progress=False)
     ui_vae.input(modules_change, inputs=[ui_vae, ui_forge_preset], queue=False, show_progress=False)

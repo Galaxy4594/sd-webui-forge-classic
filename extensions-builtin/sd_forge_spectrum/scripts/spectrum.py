@@ -20,6 +20,7 @@ class SpectrumForForge(scripts.Script):
 
     def ui(self, *args, **kwargs):
         with InputAccordion(False, label=self.title()) as enable:
+            gr.Markdown("Caches and forecasts intermediate model steps to speed up generation with a slight quality trade-off.")
             with gr.Row():
                 w = gr.Slider(
                     minimum=0.0,

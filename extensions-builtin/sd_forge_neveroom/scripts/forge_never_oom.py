@@ -19,8 +19,8 @@ class NeverOOMForForge(scripts.Script):
 
     def ui(self, *args, **kwargs):
         with gr.Accordion(open=False, label=self.title()):
-            unet_enabled = gr.Checkbox(False, label="Enabled for UNet (always offload)")
-            vae_enabled = gr.Checkbox(False, label="Enabled for VAE (always tiled)")
+            unet_enabled = gr.Checkbox(False, label="Enabled for UNet (always offload)", info="Stream model layers from RAM to prevent out-of-memory errors (slower, lower VRAM)")
+            vae_enabled = gr.Checkbox(False, label="Enabled for VAE (always tiled)", info="Decode/encode images in tiles to prevent VAE out-of-memory errors on large images")
 
         return [unet_enabled, vae_enabled]
 
