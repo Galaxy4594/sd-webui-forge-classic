@@ -59,8 +59,8 @@ def infotext_pasted(infotext, d: dict):
     if not hashes:
         return
 
-    hashes = [x.strip().split(":", 1) for x in hashes.split(",")]
-    hashes = {x[0].strip().replace(",", ""): x[1].strip() for x in hashes}
+    pairs = [x.strip().split(":", 1) for x in hashes.split(",") if ":" in x]
+    hashes = {x[0].strip().replace(",", ""): x[1].strip() for x in pairs}
 
     def network_replacement(m: re.Match) -> str:
         alias = m.group(1)
@@ -74,7 +74,8 @@ def infotext_pasted(infotext, d: dict):
 
         return f"<lora:{network_on_disk.get_alias()}:"
 
-    d["Prompt"] = re.sub(re_lora, network_replacement, d["Prompt"])
+    if "Prompt" in d:
+        d["Prompt"] = re.sub(re_lora, network_replacement, d["Prompt"])
 
 
 script_callbacks.on_before_ui(before_ui)

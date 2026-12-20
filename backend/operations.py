@@ -466,7 +466,7 @@ class ForgeOperationsGGUF(ForgeOperations):
         def forward(self, x):
             if self.bias is not None and self.bias.dtype != x.dtype:
                 self.bias = utils.tensor2parameter(dequantize_tensor(self.bias).to(x.dtype))
-            if self.weight is not None and self.weight.dtype != x.dtype and getattr(self.weight, "gguf_cls", None) is None:
+            if self.weight is not None and not isinstance(self.weight, QuantizedTensor) and self.weight.dtype != x.dtype and getattr(self.weight, "gguf_cls", None) is None:
                 self.weight = utils.tensor2parameter(self.weight.to(x.dtype))
 
             if isinstance(self.weight, QuantizedTensor) and not self.weight_function and not self.bias_function and x.ndim >= 2:
@@ -517,7 +517,7 @@ class ForgeOperationsGGUF(ForgeOperations):
         def forward(self, x):
             if self.bias is not None and self.bias.dtype != x.dtype:
                 self.bias = utils.tensor2parameter(dequantize_tensor(self.bias).to(x.dtype))
-            if self.weight is not None and self.weight.dtype != x.dtype and getattr(self.weight, "gguf_cls", None) is None:
+            if self.weight is not None and not isinstance(self.weight, QuantizedTensor) and self.weight.dtype != x.dtype and getattr(self.weight, "gguf_cls", None) is None:
                 self.weight = utils.tensor2parameter(self.weight.to(x.dtype))
 
             weight, bias, signal = weights_manual_cast(self, x, weight_fn=dequantize_tensor, skip_bias_dtype=True)
@@ -590,7 +590,7 @@ def fp8_linear(self: torch.nn.Linear, input: torch.Tensor):
     w, bias, signal = weights_manual_cast(self, input, dtype=dtype)
 
     with main_stream_worker(w, bias, signal):
-        input = torch.clamp(input, min=-448, max=448, out=input)
+        input = torch.clamp(input, min=-448, max=448)
         input_fp8 = input.to(dtype).contiguous()
         layout_params_input = TensorCoreFP8Layout.Params(scale=scale_input, orig_dtype=input_dtype, orig_shape=tuple(input_fp8.shape))
         quantized_input = QuantizedTensor(input_fp8, "TensorCoreFP8Layout", layout_params_input)

@@ -117,7 +117,8 @@ class ControlNetForForgeOfficial(scripts.Script):
         image_list = []
         resize_mode = external_code.resize_mode_from_value(unit.resize_mode)
 
-        a1111_i2i_image = getattr(p, "init_images", [None])[0]
+        init_images = getattr(p, "init_images", None) or [None]
+        a1111_i2i_image = init_images[0]
         a1111_i2i_mask = getattr(p, "image_mask", None)
 
         using_a1111_data = False
@@ -136,10 +137,11 @@ class ControlNetForForgeOfficial(scripts.Script):
 
         # ---------------- BATCH DIR OVERRIDE ----------------
         batch_dir: os.PathLike = ControlNetUiGroup.GLOBAL_CONTROLNET_BATCH_DIR.strip()
-        src_path: os.PathLike = getattr(a1111_i2i_image, "filename", "").strip()
+        src_path: os.PathLike = (getattr(a1111_i2i_image, "filename", None) or "").strip()
 
         if os.path.isdir(batch_dir):
             matched_path: os.PathLike = None
+            i = None
 
             control_files = list(
                 util.walk_files(
@@ -168,7 +170,7 @@ class ControlNetForForgeOfficial(scripts.Script):
                 try:
                     img = Image.open(matched_path)
                     image = HWC3(np.asarray(img))
-                    logger.info(f"[Batch Dir] (unit={unit._idx}, idx={i}) {os.path.basename(src_path)} <- {os.path.basename(matched_path)}")
+                    logger.info(f"[Batch Dir] (unit={unit._idx}, idx={i if i is not None else 'matched'}) {os.path.basename(src_path)} <- {os.path.basename(matched_path)}")
                     using_a1111_data = False
                 except Exception as e:
                     logger.error(f'[Batch Dir] Failed to load "{matched_path}"\n{e}')
@@ -182,7 +184,7 @@ class ControlNetForForgeOfficial(scripts.Script):
                 resize_mode = external_code.resize_mode_from_value(p.resize_mode)
                 image = HWC3(np.asarray(a1111_i2i_image))
                 using_a1111_data = True
-            elif (unit_image < 5).all() and (unit_image_fg > 5).any():
+            elif unit_image is not None and unit_image_fg is not None and (unit_image < 5).all() and (unit_image_fg > 5).any():
                 image = unit_image_fg
             else:
                 image = unit_image
@@ -451,11 +453,13 @@ class ControlNetForForgeOfficial(scripts.Script):
 
         zero_weighting = {"input": [0.0] * 12, "middle": [0.0], "output": [0.0] * 12}
 
-        if unit.control_mode == external_code.ControlMode.CONTROL.value:
+        control_mode = external_code.control_mode_from_value(unit.control_mode)
+
+        if control_mode == external_code.ControlMode.CONTROL:
             params.model.positive_advanced_weighting = soft_weighting.copy()
             params.model.negative_advanced_weighting = zero_weighting.copy()
 
-        if unit.control_mode == external_code.ControlMode.PROMPT.value:
+        if control_mode == external_code.ControlMode.PROMPT:
             params.model.positive_advanced_weighting = soft_weighting.copy()
             params.model.negative_advanced_weighting = soft_weighting.copy()
 
@@ -488,25 +492,26 @@ class ControlNetForForgeOfficial(scripts.Script):
             unit.processor_res = int(preprocessor.slider_resolution.gradio_update_kwargs.get("value", 512))
 
         if unit.threshold_a < 0:
-            unit.threshold_a = int(preprocessor.slider_1.gradio_update_kwargs.get("value", 1.0))
+            unit.threshold_a = float(preprocessor.slider_1.gradio_update_kwargs.get("value", 1.0))
 
         if unit.threshold_b < 0:
-            unit.threshold_b = int(preprocessor.slider_2.gradio_update_kwargs.get("value", 1.0))
+            unit.threshold_b = float(preprocessor.slider_2.gradio_update_kwargs.get("value", 1.0))
 
         return
 
     @torch.no_grad()
     def process_unit_after_every_sampling(self, p: StableDiffusionProcessing, unit: ControlNetUnit, params: ControlNetCachedParameters, *args, **kwargs):
-        params.preprocessor.process_after_every_sampling(p, params, *args, **kwargs)
+        if params.preprocessor is not None:
+            params.preprocessor.process_after_every_sampling(p, params, *args, **kwargs)
         if params.model is not None:
             params.model.process_after_every_sampling(p, params, *args, **kwargs)
 
     @torch.no_grad()
     def process(self, p, *args, **kwargs):
+        self.current_params = {}
         if getattr(p, "control_net_disabled", False):
             return
 
-        self.current_params = {}
         enabled_units = self.get_enabled_units(args)
         Infotext.write_infotext(enabled_units, p)
         for i, unit in enumerate(enabled_units):
@@ -518,12 +523,20 @@ class ControlNetForForgeOfficial(scripts.Script):
 
     @torch.no_grad()
     def process_before_every_sampling(self, p, *args, **kwargs):
+        if getattr(p, "control_net_disabled", False):
+            return
         for i, unit in enumerate(self.get_enabled_units(args)):
+            if i not in self.current_params:
+                continue
             self.process_unit_before_every_sampling(p, unit, self.current_params[i], *args, **kwargs)
 
     @torch.no_grad()
     def postprocess_batch_list(self, p, pp, *args, **kwargs):
+        if getattr(p, "control_net_disabled", False):
+            return
         for i, unit in enumerate(self.get_enabled_units(args)):
+            if i not in self.current_params:
+                continue
             self.process_unit_after_every_sampling(p, unit, self.current_params[i], pp, *args, **kwargs)
 
     def postprocess(self, p, processed, *args):

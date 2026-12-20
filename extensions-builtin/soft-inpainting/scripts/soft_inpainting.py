@@ -146,7 +146,7 @@ def apply_adaptive_masks(settings: "SoftInpaintingSettings", nmask: torch.Tensor
         else:
             half_weighted_distance = settings.composite_difference_threshold * mask_scalar
 
-        converted_mask = converted_mask / half_weighted_distance
+        converted_mask = converted_mask / np.maximum(half_weighted_distance, 1e-6)
 
         converted_mask = 1 / (1 + converted_mask**settings.composite_difference_contrast)
         converted_mask = smootherstep(converted_mask)
@@ -202,7 +202,7 @@ def apply_masks(settings: "SoftInpaintingSettings", nmask: torch.Tensor, overlay
     masks_for_overlay = []
 
     for i, overlay_image in enumerate(overlay_images):
-        masks_for_overlay[i] = converted_mask
+        masks_for_overlay.append(converted_mask)
 
         image_masked = Image.new("RGBa", (overlay_image.width, overlay_image.height))
         image_masked.paste(overlay_image.convert("RGBA").convert("RGBa"), mask=ImageOps.invert(converted_mask.convert("L")))
@@ -355,7 +355,7 @@ def weighted_histogram_filter(img, kernel, kernel_center, percentile_min=0.0, pe
     # Split pixel_coords into equal chunks based on n_jobs
     n_jobs = min(cpu_count(), 8)
 
-    chunk_size = len(pixel_coords) // n_jobs
+    chunk_size = max(1, len(pixel_coords) // n_jobs)
     pixel_chunks = [pixel_coords[i : i + chunk_size] for i in range(0, len(pixel_coords), chunk_size)]
 
     # joblib to process chunks in parallel

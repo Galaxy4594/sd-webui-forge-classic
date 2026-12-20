@@ -227,7 +227,7 @@ def attention_xformers(q, k, v, heads, mask=None, attn_precision=None, skip_resh
     dim_head = q.shape[-1]
 
     if torch.jit.is_tracing() or torch.jit.is_scripting():
-        return attention_pytorch(q, k, v, heads, mask, skip_reshape=skip_reshape, **kwargs)
+        return attention_pytorch(q, k, v, heads, mask, skip_reshape=skip_reshape, skip_output_reshape=skip_output_reshape, **kwargs)
 
     if skip_reshape:
         q, k, v = map(
@@ -268,7 +268,7 @@ def attention_xformers(q, k, v, heads, mask=None, attn_precision=None, skip_resh
                 lambda t: t.transpose(1, 2),
                 (q, k, v),
             )
-        return attention_pytorch(q, k, v, heads, mask=mask, skip_reshape=True, **kwargs)
+        return attention_pytorch(q, k, v, heads, mask=mask, skip_reshape=True, skip_output_reshape=skip_output_reshape, **kwargs)
 
     if skip_output_reshape:
         out = out.permute(0, 2, 1, 3)
@@ -354,7 +354,7 @@ def attention_sage(q, k, v, heads, mask=None, attn_precision=None, skip_reshape=
                 lambda t: t.transpose(1, 2),
                 (q, k, v),
             )
-        return attention_pytorch(q, k, v, heads, mask=mask, skip_reshape=True, skip_output_reshape=skip_output_reshape, **kwargs)
+        return attention_pytorch(q, k, v, heads, mask=mask, skip_reshape=True, skip_output_reshape=skip_output_reshape, **kwargs).to(in_dtype)
 
     if tensor_layout == "HND":
         if not skip_output_reshape:

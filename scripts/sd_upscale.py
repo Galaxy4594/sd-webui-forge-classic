@@ -140,11 +140,16 @@ class SDUpscale(scripts.Script):
             combined_image = images.combine_grid(grid)
             result_images.append(combined_image)
 
+            new_w, new_h = img.size
+            pattern = r"Size: (\d+)x(\d+)"
+            if initial_info:
+                initial_info = re.sub(pattern, f"Size: {new_w}x{new_h}", initial_info)
+
             if opts.samples_save:
                 if override:
                     images.save_image(
                         combined_image,
-                        path=opts.outdir_samples or opts.outdir_extras_samples,
+                        path=opts.outdir_extras_samples or opts.outdir_samples,
                         basename="",
                         extension=opts.samples_format,
                         info=initial_info,
@@ -167,9 +172,5 @@ class SDUpscale(scripts.Script):
                         info=initial_info,
                         p=p,
                     )
-
-        new_w, new_h = img.size
-        pattern = r"Size: (\d+)x(\d+)"
-        initial_info = re.sub(pattern, f"Size: {new_w}x{new_h}", initial_info)
 
         return Processed(p, result_images, seed, initial_info)

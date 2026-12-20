@@ -190,6 +190,10 @@ class VAE:
         n.memory_used_encode = self.memory_used_encode
         n.memory_used_decode = self.memory_used_decode
         n.downscale_ratio = self.downscale_ratio
+        n.upscale_ratio = self.upscale_ratio
+        n.upscale_index_formula = self.upscale_index_formula
+        n.downscale_index_formula = self.downscale_index_formula
+        n.latent_dim = self.latent_dim
         n.latent_channels = self.latent_channels
         n.first_stage_model = self.first_stage_model
         n.device = self.device
