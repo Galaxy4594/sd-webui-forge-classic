@@ -45,7 +45,11 @@ class LoRAControl(scripts.Script):
             ctl = True
 
             alias: str = m.group(1)
-            lora: str = available_network_aliases[alias].filename
+            net = available_network_aliases.get(alias)
+            if net is None:
+                logger.error(f'Unknown LoRA alias "{alias}" in LoRA Control')
+                continue
+            lora: str = net.filename
 
             try:
                 self.mapping[lora] = self._parse_schedule(m.group(2))
@@ -75,15 +79,18 @@ class LoRAControl(scripts.Script):
                     if lora.name != name:
                         continue
 
-                    if schedule[-1][1] <= t:
+                    if t <= schedule[0][1]:
+                        w = schedule[0][0]
+                    elif schedule[-1][1] <= t:
                         w = schedule[-1][0]
                     else:
+                        w = schedule[-1][0]
                         for i in range(len(schedule) - 1):
                             w1, t1 = schedule[i]
                             w2, t2 = schedule[i + 1]
 
                             if t1 <= t < t2:
-                                ratio = (t - t1) / (t2 - t1)
+                                ratio = (t - t1) / (t2 - t1) if t2 != t1 else 0.0
                                 w = w1 + (w2 - w1) * ratio
                                 break
 

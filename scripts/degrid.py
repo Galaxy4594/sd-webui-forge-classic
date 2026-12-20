@@ -28,7 +28,10 @@ class ScriptPostprocessingDegrid(scripts_postprocessing.ScriptPostprocessing):
         image = np.asarray(pp.image, dtype=np.float32)
         image = torch.from_numpy(np.clip(image / 255.0, 0.0, 1.0))
 
-        image = degrid(image.cuda(), degrid_threshold)
+        from backend import memory_management
+
+        device = memory_management.get_torch_device()
+        image = degrid(image.to(device), degrid_threshold)
 
         image = image.detach().clone().cpu().numpy()
         pp.image = Image.fromarray(np.clip((image * 255.0).round(), 0, 255).astype(np.uint8))
@@ -64,7 +67,7 @@ def lattice_amp(corr: torch.Tensor) -> torch.Tensor:
     w = corr.shape[3] // 2 * 2
     if h < 2 or w < 2:
         z = torch.zeros(corr.shape[0], dtype=corr.dtype, device=corr.device)
-        return z, z, z, z
+        return z
     c = corr[:, :, :h, :w]
     m = torch.stack(
         [c[:, :, i::2, j::2].mean(dim=(2, 3)) for i in (0, 1) for j in (0, 1)],

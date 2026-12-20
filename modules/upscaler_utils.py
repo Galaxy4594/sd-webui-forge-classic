@@ -121,11 +121,14 @@ def torch_bgr_to_pil_image(tensor: torch.Tensor) -> Image.Image:
 @torch.inference_mode()
 def upscale_tensor_tiles(model: Callable, tensor: torch.Tensor, tile_size: int, overlap: int, desc: str) -> torch.Tensor:
     _, _, H_in, W_in = tensor.shape
+    if tile_size <= 0 or tile_size <= overlap:
+        return _model(model, tensor)
+
     stride = tile_size - overlap
     n_tiles_x, n_tiles_y = (W_in + stride - 1) // stride, (H_in + stride - 1) // stride
     total_tiles = n_tiles_x * n_tiles_y
 
-    if tile_size <= 0 or total_tiles <= 4:
+    if total_tiles <= 4:
         return _model(model, tensor)
 
     device = tensor.device
@@ -236,6 +239,7 @@ def upscale_with_model_cpu(
 
     grid = images.split_grid(img, tile_size, tile_size, tile_overlap)
     newtiles = []
+    scale_factor = None
 
     with tqdm.tqdm(
         total=grid.tile_count,
@@ -253,7 +257,12 @@ def upscale_with_model_cpu(
                 logger.debug("=> %s (scale factor %s)", output, scale_factor)
                 newrow.append([x * scale_factor, w * scale_factor, output])
                 p.update(1)
+            if shared.state.interrupted:
+                break
             newtiles.append([y * scale_factor, h * scale_factor, newrow])
+
+    if shared.state.interrupted or scale_factor is None:
+        return img
 
     newgrid = images.Grid(
         newtiles,

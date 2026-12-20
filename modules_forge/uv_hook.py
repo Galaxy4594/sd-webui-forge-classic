@@ -1,3 +1,4 @@
+import os
 import shlex
 import subprocess
 from copy import copy
@@ -19,8 +20,6 @@ def _pre_check():
 
 
 def _set_cache():
-    import os
-
     webui = os.path.dirname(os.path.dirname(__file__))
     cache = os.path.normpath(os.path.join(webui, ".uv-cache"))
 
@@ -54,9 +53,12 @@ def patch(symlink: bool, local: bool):
             command, _args = kwargs.pop("args", ""), ()
 
         if isinstance(command, str):
-            command = shlex.split(command)
+            if os.name == "nt":
+                command = [arg[1:-1] if len(arg) >= 2 and arg[0] == arg[-1] == '"' else arg for arg in shlex.split(command, posix=False)]
+            else:
+                command = shlex.split(command)
         else:
-            command = [arg.strip() for arg in command]
+            command = [os.fspath(arg).strip() for arg in command]
 
         assert isinstance(command, list)
 
@@ -72,10 +74,11 @@ def patch(symlink: bool, local: bool):
         if symlink:
             modified_command.extend(["--link-mode", "symlink"])
 
-        command = [*modified_command, *_args]
         if kwargs.get("shell", False):
-            command = shlex.join(command).replace("'", '"')
+            command = subprocess.list2cmdline(modified_command) if os.name == "nt" else shlex.join(modified_command)
+        else:
+            command = modified_command
 
-        return subprocess.__original_run(command, **kwargs)
+        return subprocess.__original_run(command, *_args, **kwargs)
 
     subprocess.run = patched_run

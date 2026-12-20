@@ -230,6 +230,8 @@ else:
         FLASH_IS_AVAILABLE = True
 
 
+NVML_HANDLES: dict[int, object] = {}
+
 if not args.pynvml:
     PYNVML_IS_AVAILABLE = False
 else:
@@ -237,9 +239,10 @@ else:
         import pynvml
 
         pynvml.nvmlInit()
-        handle = pynvml.nvmlDeviceGetHandleByIndex(0)
+        NVML_HANDLES[0] = pynvml.nvmlDeviceGetHandleByIndex(0)
     except Exception:
         PYNVML_IS_AVAILABLE = False
+        NVML_HANDLES = {}
     else:
         PYNVML_IS_AVAILABLE = True
 
@@ -1125,13 +1128,17 @@ def get_free_memory(dev: torch.device = None, torch_free_too: bool = False) -> i
             mem_reserved = stats["reserved_bytes.all.current"]
             mem_free_cuda, _ = torch.cuda.mem_get_info(dev)
             mem_free_torch = mem_reserved - mem_active
-            mem_free_total = mem_free_cuda + mem_free_torch
 
             if PYNVML_IS_AVAILABLE:
-                nvml_mem = pynvml.nvmlDeviceGetMemoryInfo(handle)
-                torch_reserved = torch.cuda.memory_reserved(dev)
-                external = nvml_mem.used - torch_reserved
-                mem_free_total -= external
+                dev_idx = dev.index if isinstance(dev, torch.device) and dev.index is not None else torch.cuda.current_device()
+                nvml_handle = NVML_HANDLES.get(dev_idx)
+                if nvml_handle is None:
+                    nvml_handle = pynvml.nvmlDeviceGetHandleByIndex(dev_idx)
+                    NVML_HANDLES[dev_idx] = nvml_handle
+                nvml_mem = pynvml.nvmlDeviceGetMemoryInfo(nvml_handle)
+                mem_free_cuda = min(mem_free_cuda, nvml_mem.free)
+
+            mem_free_total = mem_free_cuda + mem_free_torch
 
     if torch_free_too:
         return (mem_free_total, mem_free_torch)
@@ -1448,9 +1455,9 @@ def get_offload_stream(device: torch.device):
 
     if device in STREAMS:
         ss = STREAMS[device]
-        ss[stream_counter].wait_stream(current_stream(device))
         stream_counter = (stream_counter + 1) % len(ss)
         stream_counters[device] = stream_counter
+        ss[stream_counter].wait_stream(current_stream(device))
         return ss[stream_counter]
     elif is_device_cuda(device):
         ss = []
@@ -1460,6 +1467,7 @@ def get_offload_stream(device: torch.device):
         STREAMS[device] = ss
         s = ss[stream_counter]
         stream_counters[device] = stream_counter
+        s.wait_stream(current_stream(device))
         return s
     elif is_device_xpu(device):
         ss = []
@@ -1469,6 +1477,7 @@ def get_offload_stream(device: torch.device):
         STREAMS[device] = ss
         s = ss[stream_counter]
         stream_counters[device] = stream_counter
+        s.wait_stream(current_stream(device))
         return s
 
     return None
@@ -1484,7 +1493,7 @@ def sync_stream(device: torch.device, stream):
 
 
 PINNED_MEMORY = {}
-PINNING_ALLOWED_TYPES = "Parameter"
+PINNING_ALLOWED_TYPES = ("Parameter", "ParameterGGUF")
 
 TOTAL_PINNED_MEMORY = 0
 MAX_PINNED_MEMORY = -1
@@ -1513,7 +1522,7 @@ def pin_memory(tensor):
     if MAX_PINNED_MEMORY <= 0:
         return False
 
-    if type(tensor).__name__ != PINNING_ALLOWED_TYPES:
+    if type(tensor).__name__ not in PINNING_ALLOWED_TYPES:
         return False
 
     if not is_device_cpu(tensor.device):
