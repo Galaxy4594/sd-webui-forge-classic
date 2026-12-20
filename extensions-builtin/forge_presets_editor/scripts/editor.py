@@ -24,8 +24,8 @@ def editor_ui(*args, **kwargs):
 
     DEFAULTS: dict[str, Preset] = {}
     ALL_PRESETS: dict[str, Preset] = {}
-    BUILTINS: set[str] = {}
-    BUILTIN_DEFAULTS: set[str] = {}
+    BUILTINS: set[str] = set()
+    BUILTIN_DEFAULTS: set[str] = set()
 
     def _refresh():
         nonlocal DEFAULTS, ALL_PRESETS, BUILTINS, BUILTIN_DEFAULTS
@@ -33,10 +33,12 @@ def editor_ui(*args, **kwargs):
         BUILTINS = {p.name for p in DEFAULTS.values()}
         BUILTIN_DEFAULTS = {p.name for p in DEFAULTS.values() if p.arch in PresetArch.builtin_choices()}
         CHOICES = sorted(ALL_PRESETS) if cmd_opts.sort_preset else list(ALL_PRESETS)
-        return gr.update(value=CHOICES[0], choices=CHOICES)
+        return gr.update(value=CHOICES[0] if CHOICES else None, choices=CHOICES)
 
     def on_preset(preset: str):
-        CURRENT: Preset = ALL_PRESETS[preset]
+        CURRENT: Preset | None = ALL_PRESETS.get(preset)
+        if CURRENT is None:
+            return [gr.skip()] * 23
 
         if CURRENT.arch in ["flux"]:
             _label = "Distilled CFG"
@@ -82,7 +84,7 @@ def editor_ui(*args, **kwargs):
             choice = gr.Dropdown(label="Preset", scale=3)
             refresh_button = ToolButton(value=refresh_symbol, elem_id="preset_editor_refresh", scale=1)
             arch = gr.Dropdown(label="Architecture", choices=ARCHITECTURES, interactive=False, scale=3)
-            show_shift = gr.Checkbox(label="Display Shift Slider", scale=2)
+            show_shift = gr.Checkbox(label="Show Shift Slider", scale=2)
 
         with gr.Accordion(label="Actions", open=False):
             gr.Markdown('Rename: change the name of the currently selected Preset to "Preset Name" ; New: add a new Preset with "Preset Name" name and "Architecture" values')
@@ -170,6 +172,8 @@ def editor_ui(*args, **kwargs):
         with open(path, "w", encoding="utf8") as f:
             json.dump(data, f)
 
+        gr.Info(f'Saved preset "{name}".')
+
     def _new(name: str, arch: str):
         if not (name := name.strip()):
             raise gr.Error("A name is required...")
@@ -193,6 +197,9 @@ def editor_ui(*args, **kwargs):
                     preset = p
                     break
 
+        if preset is None:
+            raise gr.Error(f'Architecture "{arch}" template not found...')
+
         preset["name"] = name
 
         user: list[dict] = []
@@ -206,6 +213,8 @@ def editor_ui(*args, **kwargs):
 
         with open(path, "w", encoding="utf8") as f:
             json.dump(user, f)
+
+        gr.Info(f'Created preset "{name}".')
 
     def _ren(selected: str, name: str):
         if not (name := name.strip()) or name == selected:
@@ -261,9 +270,15 @@ def editor_ui(*args, **kwargs):
             opts.set("forge_preset_models", models)
 
         opts.save(config_filename)
+        gr.Info(f'Renamed preset "{selected}" to "{name}".')
 
     def _del(selected: str):
+        if selected in BUILTINS:
+            raise gr.Error("Cannot delete a built-in preset...")
+
         path = os.path.join(presets_dir, "user.json")
+        if not os.path.isfile(path):
+            raise gr.Error("No custom presets file found...")
 
         with open(path, "r", encoding="utf8") as f:
             data = json.load(f)
@@ -273,9 +288,11 @@ def editor_ui(*args, **kwargs):
         with open(path, "w", encoding="utf8") as f:
             json.dump(data, f)
 
-        if opts.forge_preset == selected:
+        if opts.forge_preset == selected and BUILTINS:
             opts.set("forge_preset", next(iter(BUILTINS)))
             opts.save(config_filename)
+
+        gr.Info(f'Deleted preset "{selected}".')
 
     new_button.click(
         fn=_new,

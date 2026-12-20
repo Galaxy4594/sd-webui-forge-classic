@@ -692,6 +692,7 @@ class ForgeCanvas {
 
     adjustInitialPositionAndScale() {
         const container = document.getElementById(`container_${this.uuid}`);
+        if (!container || !this.orgWidth || !this.orgHeight) return;
         const containerWidth = container.clientWidth - 20;
         const containerHeight = container.clientHeight - 20;
         const scaleX = containerWidth / this.orgWidth;
@@ -714,6 +715,10 @@ class ForgeCanvas {
 
     removeImage() {
         this.img = null;
+        this.orgWidth = 0;
+        this.orgHeight = 0;
+        this.history = [];
+        this.historyIndex = -1;
         const image = document.getElementById(`image_${this.uuid}`);
         const canvas = document.getElementById(`drawingCanvas_${this.uuid}`);
         const ctx = canvas.getContext("2d");
@@ -721,7 +726,6 @@ class ForgeCanvas {
         image.src = "";
         image.style.width = "0";
         image.style.height = "0";
-        this.saveState();
         if (!this.no_upload) {
             document.getElementById(`uploadHint_${this.uuid}`).style.display = "inline-block";
         }

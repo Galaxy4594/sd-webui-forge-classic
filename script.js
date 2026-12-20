@@ -150,16 +150,18 @@ document.addEventListener("keydown", function (e) {
     if (!((isCtrlKey && isEnter) || (isAltKey && isEnter) || isEsc)) return;
 
     const tabContent = get_uiCurrentTabContent();
+    if (!tabContent) return;
     const generateButton = tabContent.querySelector("button[id$=_generate]");
     const interruptButton = tabContent.querySelector("button[id$=_interrupt]");
     const skipButton = tabContent.querySelector("button[id$=_skip]");
 
     if (isCtrlKey && isEnter) {
+        if (!generateButton && !interruptButton) return;
         e.preventDefault();
 
-        if (interruptButton.style.display === "block") {
+        if (interruptButton && interruptButton.style.display === "block") {
             interruptButton.click();
-            if (opts.ctrl_enter_interrupt) return;
+            if (opts.ctrl_enter_interrupt || !generateButton) return;
 
             if (window._interruptObserver) window._interruptObserver.disconnect();
             window._interruptObserver = new MutationObserver((mutationList, observer) => {
@@ -176,7 +178,7 @@ document.addEventListener("keydown", function (e) {
             });
 
             window._interruptObserver.observe(interruptButton, { attributes: true });
-        } else {
+        } else if (generateButton) {
             generateButton.click();
         }
 
@@ -184,6 +186,7 @@ document.addEventListener("keydown", function (e) {
     }
 
     if (isAltKey && isEnter) {
+        if (!skipButton) return;
         e.preventDefault();
         skipButton.click();
         return;
@@ -194,9 +197,9 @@ document.addEventListener("keydown", function (e) {
         const lightboxModal = document.querySelector("#lightboxModal");
 
         const isPopupActive = globalPopup && globalPopup.style.display !== "none";
-        const isLightboxFocused = document.activeElement === lightboxModal;
+        const isLightboxFocused = Boolean(lightboxModal && (document.activeElement === lightboxModal || lightboxModal.contains(document.activeElement)));
 
-        if (!isPopupActive && !isLightboxFocused && interruptButton.style.display === "block") {
+        if (!isPopupActive && !isLightboxFocused && interruptButton && interruptButton.style.display === "block") {
             e.preventDefault();
             interruptButton.click();
         }
@@ -207,7 +210,10 @@ document.addEventListener("keydown", function (e) {
  * Check whether an UI element is not in another hidden element or tab content
  */
 function uiElementIsVisible(el) {
-    if (el === document) {
+    if (!el) {
+        return false;
+    }
+    if (el === document || el instanceof ShadowRoot || el instanceof DocumentFragment) {
         return true;
     }
 

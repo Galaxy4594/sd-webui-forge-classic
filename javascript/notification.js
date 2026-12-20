@@ -34,11 +34,13 @@ onAfterUiUpdate(function () {
         .querySelector("#audio_notification #waveform > div")
         ?.shadowRoot?.querySelector("audio");
     if (notificationAudio) {
-        notificationAudio.volume = opts.notification_volume / 100.0 || 1.0;
+        const vol = opts.notification_volume ?? 100;
+        notificationAudio.volume = Math.max(0, Math.min(1, vol / 100.0));
         notificationAudio.play();
     }
 
     if (document.hasFocus()) return;
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
 
     // Multiple copies of the images are in the DOM when one is selected. Dedup with a Set to get the real number generated.
     const imgs = new Set(Array.from(galleryPreviews).map((img) => img.src));

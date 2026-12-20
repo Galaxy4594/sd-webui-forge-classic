@@ -10,7 +10,7 @@ function toggleCss(key, css, enable) {
         document.head.removeChild(style);
     }
     if (style) {
-        style.innerHTML == "";
+        style.innerHTML = "";
         style.appendChild(document.createTextNode(css));
     }
 }
@@ -52,13 +52,15 @@ function setupExtraNetworksForTab(tabname) {
             let searchTerm = search.value.toLowerCase();
 
             // get UI preset
-            radioUI = gradioApp().querySelector("#forge_ui_preset");
-            radioButtons = radioUI.getElementsByTagName("input");
-            UIresult = 3; //  default to 'all'
-            for (i = 0; i < radioButtons.length; i++) {
-                if (radioButtons[i].checked) {
-                    UIresult = i;
-                }
+            const presetInput = gradioApp().querySelector("#forge_ui_preset input");
+            const presetVal = (presetInput?.value || "").toLowerCase();
+            let UIresult = 3; // default to 'all'
+            if (presetVal === "sd" || presetVal.startsWith("sd1")) {
+                UIresult = 0;
+            } else if (presetVal === "xl" || presetVal.includes("sdxl")) {
+                UIresult = 1;
+            } else if (presetVal.includes("flux")) {
+                UIresult = 2;
             }
 
             gradioApp()
@@ -82,7 +84,7 @@ function setupExtraNetworksForTab(tabname) {
                     sdversion = elem.getAttribute("data-sort-sdversion");
                     if (sdversion == null);
                     else if (sdversion == "SdVersion.Unknown");
-                    else if (opts.lora_filter_disabled == True);
+                    else if (opts.lora_filter_disabled === true);
                     else if (UIresult == 3); //  'all'
                     else if (UIresult == 0) {
                         //  'sd'

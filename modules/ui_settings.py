@@ -356,9 +356,14 @@ class UiSettings:
 
         def _change_model(ckpt: str, vaeTE: str):
             assert (model := sd_models.get_closet_checkpoint_match(ckpt)) is not None
-            assert isinstance(modules := json.loads(vaeTE), list)
+            try:
+                modules = json.loads(vaeTE) if vaeTE else []
+            except json.JSONDecodeError:
+                modules = []
+            if not isinstance(modules, list):
+                modules = []
             if shared.opts.sd_modules_dropdown_use_short:
-                modules = [main_entry.module_map[m] for m in modules]
+                modules = [main_entry.module_map[m] for m in modules if m in main_entry.module_map]
 
             checkpoint_value = model.short_title if shared.opts.sd_checkpoint_dropdown_use_short else model.name
             return [gr.update(value=checkpoint_value), gr.update(value=modules) if modules else gr.skip()]

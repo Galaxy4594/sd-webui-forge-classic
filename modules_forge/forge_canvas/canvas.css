@@ -76,12 +76,12 @@
     transition: background-color 0.3s ease;
 }
 
-.forge-toolbar .forge-btn,
+.forge-toolbar .forge-btn:hover,
 .forge-toolbar-static .forge-btn:hover {
     background-color: #5e5e5e;
 }
 
-.forge-toolbar .forge-btn,
+.forge-toolbar .forge-btn:active,
 .forge-toolbar-static .forge-btn:active {
     background-color: #3e3e3e;
 }
