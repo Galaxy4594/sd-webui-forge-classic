@@ -44,6 +44,7 @@ const titles = {
     "Hires VAE / Text Encoder": "Optional different VAE / Text Encoder modules for the Hires. fix pass",
     "Hires sampling method": "Optional different sampler for the Hires. fix pass",
     "Hires schedule type": "Optional different noise scheduler for the Hires. fix pass",
+    "Timestep Range": "Start and end fraction of sampling steps where this unit is active",
 };
 
 function updateTooltip(element) {

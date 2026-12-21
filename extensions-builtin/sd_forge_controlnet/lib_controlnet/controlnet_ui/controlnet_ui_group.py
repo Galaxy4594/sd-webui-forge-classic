@@ -416,7 +416,6 @@ class ControlNetUiGroup:
                 value=(self.default_unit.guidance_start, self.default_unit.guidance_end),
                 elem_id=f"{elem_id_tabname}_{tabname}_controlnet_control_step_slider",
                 elem_classes="controlnet_control_step_slider",
-                tooltip="Start and end fraction of sampling steps where this unit is active",
             )
             self.guidance_start = gr.State(self.default_unit.guidance_start)
             self.guidance_end = gr.State(self.default_unit.guidance_end)
