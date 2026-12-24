@@ -1,3 +1,5 @@
+import os
+
 import gradio as gr
 import numpy as np
 import torch
@@ -41,7 +43,7 @@ class ImageStitch(scripts.Script):
             gr.HTML(i2i_info if is_img2img else t2i_info)
             references = gr.Gallery(
                 value=None,
-                type="pil",
+                type="filepath",
                 interactive=True,
                 show_label=False,
                 container=False,
@@ -74,7 +76,7 @@ class ImageStitch(scripts.Script):
                     height=225,
                     width=225,
                     sources="upload",
-                    type="pil",
+                    type="filepath",
                     label="Image to Upload",
                     show_download_button=False,
                     show_share_button=False,
@@ -85,7 +87,7 @@ class ImageStitch(scripts.Script):
                     btn_delete = gr.Button("Delete Selected Image", variant="stop", elem_id=self.elem_id("btn_delete"), tooltip="Remove the currently selected image from the gallery")
                     btn_clear = gr.Button("Clear All References", variant="stop", elem_id=self.elem_id("btn_clear"), tooltip="Remove all reference images from the gallery")
 
-        def _upload(gallery: list[tuple[Image.Image, str]], image: Image.Image):
+        def _upload(gallery: list[tuple[str, str | None]], image: str | None):
             if not image:
                 return [gr.skip(), gr.skip()]
             elif not gallery:
@@ -94,13 +96,13 @@ class ImageStitch(scripts.Script):
                 gallery.append((image, None))
             return [gr.update(value=gallery), gr.update(value=None)]
 
-        def _replace(index: int, gallery: list[tuple[Image.Image, str]], image: Image.Image):
+        def _replace(index: int, gallery: list[tuple[str, str | None]], image: str | None):
             if not image or not gallery or index < 0 or index >= len(gallery):
                 return [-1, gr.skip(), gr.skip()]
             gallery[index] = (image, None)
             return [-1, gr.update(value=gallery), gr.update(value=None)]
 
-        def _delete(index: int, gallery: list[tuple[Image.Image, str]]):
+        def _delete(index: int, gallery: list[tuple[str, str | None]]):
             if not gallery or index < 0 or index >= len(gallery):
                 return [-1, gr.skip()]
             gallery.pop(index)
@@ -145,7 +147,7 @@ class ImageStitch(scripts.Script):
         p.clear_prompt_cache()
         p.sd_model.clear_references()
 
-    def process(self, p: StableDiffusionProcessing, enable: bool, references: list[str | tuple[Image.Image, str]]):
+    def process(self, p: StableDiffusionProcessing, enable: bool, references: list[str | Image.Image | tuple[str | Image.Image, str | None]]):
         if enable and references and dynamic_args.can_reference():
             references: list[Image.Image] = self.extract_images(references)
         else:
@@ -192,10 +194,20 @@ class ImageStitch(scripts.Script):
             dynamic_args.is_referencing = False
 
     @staticmethod
-    def extract_images(gallery: list[str | tuple[Image.Image, str]]) -> list[Image.Image]:
-        if isinstance(gallery[0], str):
-            return [api.decode_base64_to_image(img) for img in gallery]
-        return [img for (img, _) in gallery]
+    def extract_images(gallery: list[str | Image.Image | tuple[str | Image.Image, str | None]]) -> list[Image.Image]:
+        result: list[Image.Image] = []
+        for item in gallery:
+            img = item[0] if isinstance(item, (tuple, list)) else item
+            if isinstance(img, Image.Image):
+                result.append(img)
+            elif isinstance(img, str):
+                if os.path.isfile(img):
+                    with Image.open(img) as opened:
+                        opened.load()
+                        result.append(images.fix_image(opened.copy()))
+                else:
+                    result.append(api.decode_base64_to_image(img))
+        return result
 
     @staticmethod
     def hash_image(img: Image.Image) -> int:

@@ -1,11 +1,11 @@
 import json
+import os
 import sys
 from dataclasses import dataclass
 
 import gradio as gr
 
 from modules import errors
-from modules.paths_internal import script_path
 from modules.shared_cmd_options import cmd_opts
 from modules.ui_components import FormRow
 
@@ -90,7 +90,7 @@ def options_section(section_identifier, options_dict):
     return options_dict
 
 
-options_builtin_fields = {"data_labels", "data", "restricted_opts", "typemap"}
+options_builtin_fields = {"data_labels", "data", "restricted_opts", "typemap", "_last_saved"}
 
 
 class Options:
@@ -100,6 +100,7 @@ class Options:
         self.data_labels = data_labels
         self.data = {k: v.default for k, v in self.data_labels.items() if not v.do_not_save}
         self.restricted_opts = restricted_opts
+        self._last_saved = {}
 
     def __setattr__(self, key, value):
         if key in options_builtin_fields:
@@ -196,8 +197,32 @@ class Options:
     def save(self, filename):
         assert not cmd_opts.freeze_settings, "saving settings is disabled"
 
+        serialized = json.dumps(self.data, indent=4, ensure_ascii=False)
+        encoded = serialized.encode("utf8")
+        abs_filename = os.path.abspath(filename)
+
+        try:
+            st = os.stat(filename)
+            cached = self._last_saved.get(abs_filename)
+            if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+                if cached[2] == encoded:
+                    return
+            else:
+                with open(filename, "r", encoding="utf8") as file:
+                    existing = file.read().encode("utf8")
+                self._last_saved[abs_filename] = (st.st_mtime_ns, st.st_size, existing)
+                if existing == encoded:
+                    return
+        except OSError:
+            pass
+
         with open(filename, "w", encoding="utf8") as file:
-            json.dump(self.data, file, indent=4, ensure_ascii=False)
+            file.write(serialized)
+        try:
+            st = os.stat(filename)
+            self._last_saved[abs_filename] = (st.st_mtime_ns, st.st_size, encoded)
+        except OSError:
+            self._last_saved.pop(abs_filename, None)
 
     def same_type(self, x, y):
         if x is None or y is None:

@@ -298,7 +298,7 @@ def forge_main_entry():
         ui_img2img_batch_size,
     ]
 
-    ui_forge_preset.change(on_preset_change, inputs=[ui_forge_preset], outputs=output_targets, queue=False, show_progress=False).success(
+    ui_forge_preset.change(_on_preset_change_no_save, inputs=[ui_forge_preset], outputs=output_targets, queue=False, show_progress=False).success(
         fn=_load_presets,
         inputs=[ui_checkpoint, ui_vae, ui_forge_unet_dtype, ui_forge_preset],
         queue=False,
@@ -336,10 +336,14 @@ def _parse_cfg2(preset: Preset):
     return [update(cfg) for cfg in (preset.t2i, preset.hr, preset.i2i)]
 
 
-def on_preset_change(preset_name: str):
+def _on_preset_change_no_save(preset_name: str):
+    return on_preset_change(preset_name, save=False)
+
+
+def on_preset_change(preset_name: str, *, save: bool = True):
     assert preset_name is not None
-    shared.opts.set("forge_preset", preset_name)
-    shared.opts.save(shared.config_filename)
+    if shared.opts.set("forge_preset", preset_name) and save:
+        shared.opts.save(shared.config_filename)
 
     preset: Preset = ALL_PRESETS[preset_name]
     default: Preset = DEFAULTS.get(preset.arch, preset)

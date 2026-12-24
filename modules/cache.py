@@ -29,7 +29,7 @@ def cache(subsection):
         with cache_lock:
             cache_obj = caches.get(subsection)
             if not cache_obj:
-                cache_obj = diskcache.Cache(os.path.join(cache_dir, subsection))
+                cache_obj = diskcache.Cache(os.path.join(cache_dir, subsection), sqlite_synchronous=0)
                 caches[subsection] = cache_obj
 
     return cache_obj

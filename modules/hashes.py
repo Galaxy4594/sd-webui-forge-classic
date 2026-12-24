@@ -23,11 +23,12 @@ def sha256_from_cache(filename: os.PathLike, title: str, use_addnet_hash=False):
     except FileNotFoundError:
         return None
 
-    if title not in hashes:
+    entry = hashes.get(title)
+    if not entry:
         return None
 
-    cached_sha256 = hashes[title].get("sha256", None)
-    cached_mtime = hashes[title].get("mtime", 0)
+    cached_sha256 = entry.get("sha256", None)
+    cached_mtime = entry.get("mtime", 0)
 
     if ondisk_mtime > cached_mtime or cached_sha256 is None:
         return None

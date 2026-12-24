@@ -10,8 +10,9 @@ import os
 import re
 import string
 import subprocess
+import threading
 import time
-from collections import namedtuple
+from collections import OrderedDict, namedtuple
 
 import numpy as np
 import piexif
@@ -565,26 +566,76 @@ class FilenameGenerator:
         return res
 
 
+_SEQ_CACHE_LOCK = threading.Lock()
+_SEQ_CACHE: OrderedDict[tuple[str, str], tuple[int, int]] = OrderedDict()
+_SEQ_CACHE_MAX_SIZE = 256
+
+
+def _invalidate_sequence_cache(path, basename):
+    key = (os.path.abspath(path), basename)
+    with _SEQ_CACHE_LOCK:
+        _SEQ_CACHE.pop(key, None)
+
+
+def _record_sequence_number(path, basename, used_seq: int):
+    abs_path = os.path.abspath(path)
+    try:
+        mtime_ns = os.stat(abs_path).st_mtime_ns
+    except OSError:
+        _invalidate_sequence_cache(path, basename)
+        return
+
+    key = (abs_path, basename)
+    with _SEQ_CACHE_LOCK:
+        prev = _SEQ_CACHE.get(key)
+        next_seq = max(used_seq + 1, prev[1]) if prev is not None and prev[0] == mtime_ns else used_seq + 1
+        _SEQ_CACHE[key] = (mtime_ns, next_seq)
+        _SEQ_CACHE.move_to_end(key)
+        while len(_SEQ_CACHE) > _SEQ_CACHE_MAX_SIZE:
+            _SEQ_CACHE.popitem(last=False)
+
+
 def get_next_sequence_number(path, basename):
     """
     Determines and returns the next sequence number to use when saving an image in the specified directory.
 
     The sequence starts at 0.
     """
-    result = -1
-    if basename != "":
-        basename = f"{basename}-"
+    abs_path = os.path.abspath(path)
+    key = (abs_path, basename)
 
-    prefix_length = len(basename)
+    try:
+        mtime_ns = os.stat(abs_path).st_mtime_ns
+    except OSError:
+        mtime_ns = None
+
+    if mtime_ns is not None:
+        with _SEQ_CACHE_LOCK:
+            cached = _SEQ_CACHE.get(key)
+            if cached is not None and cached[0] == mtime_ns:
+                _SEQ_CACHE.move_to_end(key)
+                return cached[1]
+
+    result = -1
+    prefix = f"{basename}-" if basename != "" else ""
+    prefix_length = len(prefix)
     for p in os.listdir(path):
-        if p.startswith(basename):
+        if p.startswith(prefix):
             parts = os.path.splitext(p[prefix_length:])[0].split("-")  # splits the filename (removing the basename first if one is defined, so the sequence number is always the first element)
             try:
                 result = max(int(parts[0]), result)
             except ValueError:
                 pass
 
-    return result + 1
+    next_seq = result + 1
+    if mtime_ns is not None:
+        with _SEQ_CACHE_LOCK:
+            _SEQ_CACHE[key] = (mtime_ns, next_seq)
+            _SEQ_CACHE.move_to_end(key)
+            while len(_SEQ_CACHE) > _SEQ_CACHE_MAX_SIZE:
+                _SEQ_CACHE.popitem(last=False)
+
+    return next_seq
 
 
 def _process_alpha(image: Image.Image) -> Image.Image:
@@ -637,16 +688,23 @@ def save_image_with_geninfo(image, geninfo, filename, extension=None, existing_p
         elif image.mode == "I;16":
             image = image.point(lambda p: p * (255 / 65535)).convert("L")
 
-        image.save(filename, format=image_format, quality=opts.jpeg_quality, lossless=opts.webp_lossless)
-
+        save_kwargs = {"format": image_format, "quality": opts.jpeg_quality, "lossless": opts.webp_lossless}
+        exif_bytes = None
         if opts.enable_pnginfo and geninfo is not None:
             exif_bytes = piexif.dump(
                 {
                     "Exif": {piexif.ExifIFD.UserComment: piexif.helper.UserComment.dump(geninfo or "", encoding="unicode")},
                 }
             )
+            save_kwargs["exif"] = exif_bytes
 
-            piexif.insert(exif_bytes, filename)
+        try:
+            image.save(filename, **save_kwargs)
+        except TypeError:
+            save_kwargs.pop("exif", None)
+            image.save(filename, **save_kwargs)
+            if exif_bytes is not None:
+                piexif.insert(exif_bytes, filename)
     elif extension.lower() in (".avif", ".jxl"):
         if opts.enable_pnginfo and geninfo is not None:
             exif_bytes = piexif.dump(
@@ -713,6 +771,7 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
 
     os.makedirs(path, exist_ok=True)
 
+    used_seq = None
     if forced_filename is None:
         if short_filename or seed is None:
             file_decoration = ""
@@ -738,7 +797,18 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
                 fn = f"{basecount + i:05}" if basename == "" else f"{basename}-{basecount + i:04}"
                 fullfn = os.path.join(path, f"{fn}{file_decoration}.{extension}")
                 if not os.path.exists(fullfn):
+                    used_seq = basecount + i
                     break
+                if i == 0:
+                    _invalidate_sequence_cache(path, basename)
+                    rescanned = get_next_sequence_number(path, basename)
+                    if rescanned > basecount:
+                        basecount = rescanned
+                        fn = f"{basecount:05}" if basename == "" else f"{basename}-{basecount:04}"
+                        fullfn = os.path.join(path, f"{fn}{file_decoration}.{extension}")
+                        if not os.path.exists(fullfn):
+                            used_seq = basecount
+                            break
         else:
             fullfn = os.path.join(path, f"{file_decoration}.{extension}")
     else:
@@ -811,6 +881,9 @@ def save_image(image, path, basename, seed=None, prompt=None, extension="png", i
             file.write(f"{info}\n")
     else:
         txt_fullfn = None
+
+    if used_seq is not None and os.path.abspath(os.path.dirname(fullfn)) == os.path.abspath(path):
+        _record_sequence_number(path, basename, used_seq)
 
     script_callbacks.image_saved_callback(params)
 
@@ -966,6 +1039,7 @@ def save_video(p, frames: list[np.ndarray], fps: int = 16, *, basename: str = ""
         if file_decoration != "" and add_number:
             file_decoration = f"-{file_decoration}"
 
+    used_seq = None
     if add_number:
         basecount = get_next_sequence_number(folder, basename)
         fullfn = None
@@ -973,7 +1047,18 @@ def save_video(p, frames: list[np.ndarray], fps: int = 16, *, basename: str = ""
             fn = f"{basecount + i:05}" if basename == "" else f"{basename}-{basecount + i:04}"
             fullfn = os.path.join(folder, f"{fn}{file_decoration}.{extension}")
             if not os.path.exists(fullfn):
+                used_seq = basecount + i
                 break
+            if i == 0:
+                _invalidate_sequence_cache(folder, basename)
+                rescanned = get_next_sequence_number(folder, basename)
+                if rescanned > basecount:
+                    basecount = rescanned
+                    fn = f"{basecount:05}" if basename == "" else f"{basename}-{basecount:04}"
+                    fullfn = os.path.join(folder, f"{fn}{file_decoration}.{extension}")
+                    if not os.path.exists(fullfn):
+                        used_seq = basecount
+                        break
     else:
         fullfn = os.path.join(folder, f"{file_decoration}.{extension}")
 
@@ -1041,5 +1126,8 @@ def save_video(p, frames: list[np.ndarray], fps: int = 16, *, basename: str = ""
         txt_fullfn = os.path.join(folder, f"{file_decoration}.txt")
         with open(txt_fullfn, "w", encoding="utf8") as file:
             file.write(f"{info}\n")
+
+    if used_seq is not None:
+        _record_sequence_number(folder, basename, used_seq)
 
     return fullfn

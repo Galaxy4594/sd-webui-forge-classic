@@ -15,7 +15,7 @@ Savedfile = namedtuple("Savedfile", ["name"])
 
 def register_tmp_file(gradio_app: gr.Blocks, filename: os.PathLike):
     filename = gradio.utils.abspath(filename)
-    gradio_app.temp_file_sets[0] = gradio_app.temp_file_sets[0] | {filename}
+    gradio_app.temp_file_sets[0].add(filename)
 
 
 def check_tmp_file(gradio_app: gr.Blocks, filename: os.PathLike) -> bool:
@@ -35,7 +35,7 @@ def save_pil_to_file(pil_image: Image.Image, cache_dir: os.PathLike = None, form
         dir = shared.opts.temp_dir
     else:
         dir = cache_dir
-        os.makedirs(dir, exist_ok=True)
+    os.makedirs(dir, exist_ok=True)
 
     use_metadata = False
     metadata = PngImagePlugin.PngInfo()
@@ -44,9 +44,9 @@ def save_pil_to_file(pil_image: Image.Image, cache_dir: os.PathLike = None, form
             metadata.add_text(key, value)
             use_metadata = True
 
-    file_obj = tempfile.NamedTemporaryFile(delete=False, suffix=".png", dir=dir)
-    pil_image.save(file_obj, pnginfo=(metadata if use_metadata else None))
-    return file_obj.name
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".png", dir=dir) as file_obj:
+        pil_image.save(file_obj, format="PNG", compress_level=1, pnginfo=(metadata if use_metadata else None))
+        return file_obj.name
 
 
 async def async_move_files_to_cache(data, block, postprocess=False, check_in_upload_folder=False, keep_in_cache=False):
