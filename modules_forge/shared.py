@@ -1,4 +1,5 @@
 import os
+from collections import OrderedDict
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -59,6 +60,33 @@ supported_preprocessors: dict[str, "Preprocessor"] = {}
 supported_control_models: list["ControlModelPatcher"] = []
 
 
+class ModelCache:
+    def __init__(self):
+        self.cache: OrderedDict[tuple[str, int, int], "ControlModelPatcher"] = OrderedDict()
+
+    def get(self, key):
+        if key in self.cache:
+            self.cache.move_to_end(key)
+            return self.cache[key]
+        return None
+
+    def put(self, key, model):
+        self.cache[key] = model
+        self.cache.move_to_end(key)
+
+        from modules import shared as webui_shared
+
+        max_size = max(1, int(webui_shared.opts.data.get("control_net_model_cache_size", 3)))
+        while len(self.cache) > max_size:
+            self.cache.popitem(last=False)
+
+    def clear(self):
+        self.cache.clear()
+
+
+_CONTROL_MODEL_CACHE = ModelCache()
+
+
 def add_supported_preprocessor(preprocessor: "Preprocessor"):
     supported_preprocessors[preprocessor.name] = preprocessor
 
@@ -68,11 +96,26 @@ def add_supported_control_model(control_model: "ControlModelPatcher"):
 
 
 def try_load_supported_control_model(ckpt_path: os.PathLike):
+    abs_path = os.path.abspath(ckpt_path)
+    try:
+        st = os.stat(abs_path)
+        cache_key = (abs_path, st.st_mtime_ns, st.st_size)
+    except OSError:
+        cache_key = None
+
+    if cache_key is not None:
+        cached_model = _CONTROL_MODEL_CACHE.get(cache_key)
+        if cached_model is not None:
+            return cached_model.copy() if hasattr(cached_model, "copy") else cached_model
+
     state_dict = utils.load_torch_file(ckpt_path, safe_load=True)
     for supported_type in supported_control_models:
         state_dict_copy = {k: v for k, v in state_dict.items()}
         model = supported_type.try_build_from_state_dict(state_dict_copy, ckpt_path)
         if model is not None:
+            if cache_key is not None:
+                _CONTROL_MODEL_CACHE.put(cache_key, model)
+                return model.copy() if hasattr(model, "copy") else model
             return model
 
     return None

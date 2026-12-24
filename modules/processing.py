@@ -237,10 +237,16 @@ class StableDiffusionProcessing:
     pixels_after_sampling = []
 
     def clear_prompt_cache(self):
-        self.cached_c = [None, None, None]
-        self.cached_uc = [None, None, None]
         StableDiffusionProcessing.cached_c = [None, None, None]
         StableDiffusionProcessing.cached_uc = [None, None, None]
+        self.cached_c = StableDiffusionProcessing.cached_c
+        self.cached_uc = StableDiffusionProcessing.cached_uc
+        StableDiffusionProcessingTxt2Img.cached_hr_c = [None, None, None]
+        StableDiffusionProcessingTxt2Img.cached_hr_uc = [None, None, None]
+        if hasattr(self, "cached_hr_c"):
+            self.cached_hr_c = StableDiffusionProcessingTxt2Img.cached_hr_c
+        if hasattr(self, "cached_hr_uc"):
+            self.cached_hr_uc = StableDiffusionProcessingTxt2Img.cached_hr_uc
 
     def __post_init__(self):
         assert self.sampler_index is None
@@ -986,7 +992,7 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
             samples_ddim = p.sample(conditioning=p.c, unconditional_conditioning=p.uc, seeds=p.seeds, subseeds=p.subseeds, subseed_strength=p.subseed_strength, prompts=p.prompts)
 
             for x_sample in samples_ddim:
-                p.latents_after_sampling.append(x_sample)
+                p.latents_after_sampling.append(x_sample.detach().cpu())
 
             if sigmas_backup is not None:
                 p.sd_model.forge_objects.unet.model.predictor.set_sigmas(sigmas_backup)
@@ -1557,8 +1563,10 @@ class StableDiffusionProcessingTxt2Img(StableDiffusionProcessing):
         self.hr_c = None
         self.hr_uc = None
         if not opts.persistent_cond_cache:
-            StableDiffusionProcessingTxt2Img.cached_hr_uc = [None, None]
-            StableDiffusionProcessingTxt2Img.cached_hr_c = [None, None]
+            StableDiffusionProcessingTxt2Img.cached_hr_uc = [None, None, None]
+            StableDiffusionProcessingTxt2Img.cached_hr_c = [None, None, None]
+            self.cached_hr_uc = StableDiffusionProcessingTxt2Img.cached_hr_uc
+            self.cached_hr_c = StableDiffusionProcessingTxt2Img.cached_hr_c
 
     def setup_prompts(self):
         super().setup_prompts()

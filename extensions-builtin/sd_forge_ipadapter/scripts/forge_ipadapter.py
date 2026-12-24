@@ -115,6 +115,12 @@ class IPAdapterPatcher(ControlModelPatcher):
         self.weight_v2 = False
         return
 
+    def copy(self):
+        o = IPAdapterPatcher(self.ip_adapter)
+        o.faceid_v2 = self.faceid_v2
+        o.weight_v2 = self.weight_v2
+        return o
+
     def process_before_every_sampling(self, process, cond, mask, *args, **kwargs):
         unet = process.sd_model.forge_objects.unet
 

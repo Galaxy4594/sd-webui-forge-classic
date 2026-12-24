@@ -1,3 +1,4 @@
+from collections import OrderedDict
 import functools
 import logging
 import os.path
@@ -123,6 +124,51 @@ def load_lora_for_models(model: "UnetPatcher", clip: "CLIP", lora: dict[str, tor
     return model, clip
 
 
+_LORA_CACHE_MAX_BYTES: int = 2 * 1024 * 1024 * 1024
+_LORA_SD_CACHE: OrderedDict[tuple[str, int, int], tuple[dict[str, torch.Tensor], int]] = OrderedDict()
+_LORA_SD_CACHE_BYTES: int = 0
+
+
+def _state_dict_nbytes(sd: dict[str, torch.Tensor]) -> int:
+    return sum(t.numel() * t.element_size() for t in sd.values() if isinstance(t, torch.Tensor))
+
+
+def clear_lora_cache() -> None:
+    global _LORA_SD_CACHE_BYTES
+    _LORA_SD_CACHE.clear()
+    _LORA_SD_CACHE_BYTES = 0
+
+
+def load_lora_state_dict(filename: os.PathLike) -> dict[str, torch.Tensor]:
+    global _LORA_SD_CACHE_BYTES
+
+    abs_path = os.path.abspath(filename)
+    try:
+        st = os.stat(abs_path)
+        cache_key = (abs_path, st.st_mtime_ns, st.st_size)
+    except OSError:
+        cache_key = None
+
+    if cache_key is not None and cache_key in _LORA_SD_CACHE:
+        _LORA_SD_CACHE.move_to_end(cache_key)
+        cached_sd, _ = _LORA_SD_CACHE[cache_key]
+        return dict(cached_sd)
+
+    lora_sd = load_torch_file(filename)
+
+    if cache_key is not None:
+        nbytes = _state_dict_nbytes(lora_sd)
+        if nbytes <= _LORA_CACHE_MAX_BYTES:
+            while _LORA_SD_CACHE and (_LORA_SD_CACHE_BYTES + nbytes) > _LORA_CACHE_MAX_BYTES:
+                _, (_, evicted_bytes) = _LORA_SD_CACHE.popitem(last=False)
+                _LORA_SD_CACHE_BYTES = max(0, _LORA_SD_CACHE_BYTES - evicted_bytes)
+            _LORA_SD_CACHE[cache_key] = (lora_sd, nbytes)
+            _LORA_SD_CACHE_BYTES += nbytes
+            return dict(lora_sd)
+
+    return lora_sd
+
+
 def load_network(name: str, network_on_disk: network.NetworkOnDisk):
     net = network.Network(name, network_on_disk)
     net.mtime = os.path.getmtime(network_on_disk.filename)
@@ -195,8 +241,11 @@ def load_networks(names: list[str], te_multipliers: list[float] = None, unet_mul
         current_sd.forge_objects.unet.model.diffusion_model.loras.clear()
 
     for (filename, strength_model, strength_clip, online_mode), name in zip(compiled_lora_targets, compiled_names):
+        if dynamic_args.nunchaku:
+            current_sd.forge_objects.unet, current_sd.forge_objects.clip = load_lora_for_models(current_sd.forge_objects.unet, current_sd.forge_objects.clip, {}, strength_model, strength_clip, filename=filename, online_mode=online_mode)
+            continue
         try:
-            lora_sd = load_torch_file(filename)
+            lora_sd = load_lora_state_dict(filename)
         except Exception as e:
             logger.error(f'Failed to read LoRA: "{filename}"')
             failed[name] = failed_networks[name] = str(e)

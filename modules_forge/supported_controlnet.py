@@ -1,5 +1,5 @@
+import copy
 import os
-from collections import OrderedDict
 
 import torch
 
@@ -22,28 +22,6 @@ from modules_forge.packages.huggingface_guess.detection import (
 from modules_forge.shared import add_supported_control_model
 
 
-class ModelCache:
-    def __init__(self):
-        self.cache = OrderedDict()
-
-    def get(self, key):
-        if key in self.cache:
-            self.cache.move_to_end(key)
-            return self.cache[key]
-        return None
-
-    def put(self, key, model):
-        self.cache[key] = model
-        self.cache.move_to_end(key)
-
-        max_size = max(1, shared.opts.data.get("control_net_model_cache_size", 3))
-        while len(self.cache) > max_size:
-            self.cache.popitem(last=False)
-
-
-_CONTROL_MODEL_CACHE = ModelCache()
-
-
 class ControlModelPatcher:
 
     @staticmethod
@@ -61,6 +39,9 @@ class ControlModelPatcher:
         self.advanced_sigma_weighting = None
         self.advanced_mask_weighting = None
 
+    def copy(self):
+        return copy.copy(self)
+
     def process_after_running_preprocessors(self, process, params, *args, **kwargs):
         return
 
@@ -75,6 +56,16 @@ class ControlNetPatcher(ControlModelPatcher):
 
     def __init__(self, model_patcher):
         super().__init__(model_patcher)
+
+    def copy(self):
+        patcher = self.model_patcher.copy() if self.model_patcher is not None and hasattr(self.model_patcher, "copy") else self.model_patcher
+        if isinstance(patcher, ControlNet):
+            sd_model = getattr(shared, "sd_model", None)
+            forge_objects = getattr(sd_model, "forge_objects", None)
+            unet = getattr(forge_objects, "unet", None)
+            if unet is not None and hasattr(unet, "model") and hasattr(unet.model, "computation_dtype"):
+                patcher.manual_cast_dtype = unet.model.computation_dtype
+        return ControlNetPatcher(patcher)
 
     @staticmethod
     def try_build_from_state_dict(controlnet_data: dict[str, torch.Tensor], ckpt_path):
@@ -164,36 +155,28 @@ class ControlNetPatcher(ControlModelPatcher):
         controlnet_config["hint_channels"] = controlnet_data["{}input_hint_block.0.weight".format(prefix)].shape[1]
         controlnet_config["hint_width"] = controlnet_data["{}input_hint_block.0.weight".format(prefix)].shape[0]
 
-        global _CONTROL_MODEL_CACHE
-        control_model = _CONTROL_MODEL_CACHE.get(ckpt_path)
+        logger.info("Creating ControlNet Model...")
+        with using_forge_operations(dtype=unet_dtype, manual_cast_enabled=computation_dtype != unet_dtype):
+            control_model = cldm.ControlNet(**controlnet_config).to(dtype=unet_dtype)
 
-        if control_model is not None:
-            logger.info("Reusing ControlNet Model...")
+        if pth:
+            if "difference" in controlnet_data:
+                logger.warning("Please use an official Control model for better performance...")
+
+            class WeightsLoader(torch.nn.Module):
+                pass
+
+            w = WeightsLoader()
+            w.control_model = control_model
+            missing, unexpected = w.load_state_dict(controlnet_data, strict=False)
         else:
-            logger.info("Creating ControlNet Model...")
-            with using_forge_operations(dtype=unet_dtype, manual_cast_enabled=computation_dtype != unet_dtype):
-                control_model = cldm.ControlNet(**controlnet_config).to(dtype=unet_dtype)
+            missing, unexpected = control_model.load_state_dict(controlnet_data, strict=False)
 
-            if pth:
-                if "difference" in controlnet_data:
-                    logger.warning("Please use an official Control model for better performance...")
+        if len(missing) > 0:
+            logger.warning("Missing ControlNet Keys: {}".format(missing))
 
-                class WeightsLoader(torch.nn.Module):
-                    pass
-
-                w = WeightsLoader()
-                w.control_model = control_model
-                missing, unexpected = w.load_state_dict(controlnet_data, strict=False)
-            else:
-                missing, unexpected = control_model.load_state_dict(controlnet_data, strict=False)
-
-            if len(missing) > 0:
-                logger.warning("Missing ControlNet Keys: {}".format(missing))
-
-            if len(unexpected) > 0:
-                logger.debug("Unexpected ControlNet Keys: {}".format(unexpected))
-
-            _CONTROL_MODEL_CACHE.put(ckpt_path, control_model)
+        if len(unexpected) > 0:
+            logger.debug("Unexpected ControlNet Keys: {}".format(unexpected))
 
         global_average_pooling = False
         filename = os.path.splitext(ckpt_path)[0]

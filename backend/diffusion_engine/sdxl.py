@@ -101,9 +101,10 @@ class StableDiffusionXL(ForgeDiffusionEngine):
         cond_l = torch.cat([cond_l, cond_l.new_zeros(cond_l.size(0), max_len - cond_l.shape[1], cond_l.size(2))], dim=1)
         cond_g = torch.cat([cond_g, cond_g.new_zeros(cond_g.size(0), max_len - cond_g.shape[1], cond_g.size(2))], dim=1)
 
+        out_device = memory_management.intermediate_device()
         cond = dict(
-            crossattn=torch.cat([cond_l, cond_g], dim=2),
-            vector=torch.cat([clip_pooled, flat], dim=1),
+            crossattn=torch.cat([cond_l, cond_g], dim=2).to(out_device),
+            vector=torch.cat([clip_pooled, flat], dim=1).to(out_device),
         )
 
         return cond
@@ -178,9 +179,10 @@ class StableDiffusionXLRefiner(ForgeDiffusionEngine):
             clip_pooled = torch.zeros_like(clip_pooled)
             cond_g = torch.zeros_like(cond_g)
 
+        out_device = memory_management.intermediate_device()
         cond = dict(
-            crossattn=cond_g,
-            vector=torch.cat([clip_pooled, flat], dim=1),
+            crossattn=cond_g.to(out_device),
+            vector=torch.cat([clip_pooled, flat], dim=1).to(out_device),
         )
 
         return cond

@@ -132,8 +132,9 @@ class To_KV(nn.Module):
 
         self.to_kvs = nn.ModuleDict()
         for key, value in state_dict.items():
-            self.to_kvs[key.replace(".weight", "").replace(".", "_")] = nn.Linear(value.shape[1], value.shape[0], bias=False)
-            self.to_kvs[key.replace(".weight", "").replace(".", "_")].weight.data = value
+            linear = nn.Linear(value.shape[1], value.shape[0], bias=False, device="meta")
+            linear.weight = nn.Parameter(value, requires_grad=False)
+            self.to_kvs[key.replace(".weight", "").replace(".", "_")] = linear
 
 
 def set_model_patch_replace(model, patch_kwargs, key):
@@ -355,6 +356,18 @@ class CrossAttentionPatch:
         self.sigma_end.append(sigma_end)
         self.unfold_batch.append(unfold_batch)
 
+    def to(self, device):
+        if isinstance(device, torch.device):
+            seen = set()
+            for ip in self.ipadapters:
+                if id(ip) not in seen:
+                    seen.add(id(ip))
+                    ip.to(device)
+            self.conds = [c.to(device) if isinstance(c, torch.Tensor) else c for c in self.conds]
+            self.unconds = [u.to(device) if isinstance(u, torch.Tensor) else u for u in self.unconds]
+            self.masks = [m.to(device) if isinstance(m, torch.Tensor) else m for m in self.masks]
+        return self
+
     def __call__(self, n, context_attn2, value_attn2, extra_options):
         org_dtype = n.dtype
         cond_or_uncond = extra_options["cond_or_uncond"]
@@ -557,24 +570,23 @@ class IPAdapterApply:
     @classmethod
     def apply_ipadapter(cls, ipadapter, model, weight, clip_vision=None, image=None, weight_type="original", noise=None, embeds=None, attn_mask=None, start_at=0.0, end_at=1.0, unfold_batch=False, insightface=None, faceid_v2=False, weight_v2=False, instant_id=False):
 
-        cls.dtype = torch.float16 if memory_management.should_use_fp16() else torch.float32
-        cls.device = memory_management.get_torch_device()
-        cls.weight = weight
-        cls.is_full = "proj.3.weight" in ipadapter["image_proj"]
-        cls.is_portrait = "proj.2.weight" in ipadapter["image_proj"] and not "proj.3.weight" in ipadapter["image_proj"] and not "0.to_q_lora.down.weight" in ipadapter["ip_adapter"]
-        cls.is_faceid = cls.is_portrait or "0.to_q_lora.down.weight" in ipadapter["ip_adapter"]
-        cls.is_plus = cls.is_full or "latents" in ipadapter["image_proj"] or "perceiver_resampler.proj_in.weight" in ipadapter["image_proj"]
-        cls.is_instant_id = instant_id
+        dtype = torch.float16 if memory_management.should_use_fp16() else torch.float32
+        device = memory_management.get_torch_device()
+        is_full = "proj.3.weight" in ipadapter["image_proj"]
+        is_portrait = "proj.2.weight" in ipadapter["image_proj"] and not "proj.3.weight" in ipadapter["image_proj"] and not "0.to_q_lora.down.weight" in ipadapter["ip_adapter"]
+        is_faceid = is_portrait or "0.to_q_lora.down.weight" in ipadapter["ip_adapter"]
+        is_plus = is_full or "latents" in ipadapter["image_proj"] or "perceiver_resampler.proj_in.weight" in ipadapter["image_proj"]
+        is_instant_id = instant_id
 
-        if cls.is_faceid and not insightface:
+        if is_faceid and not insightface:
             raise Exception("InsightFace must be provided for FaceID models.")
 
         output_cross_attention_dim = ipadapter["ip_adapter"]["1.to_k_ip.weight"].shape[1]
-        cls.is_sdxl = output_cross_attention_dim == 2048
-        cross_attention_dim = 1280 if cls.is_plus and cls.is_sdxl and not cls.is_faceid else output_cross_attention_dim
-        clip_extra_context_tokens = 16 if cls.is_plus or cls.is_portrait else 4
+        is_sdxl = output_cross_attention_dim == 2048
+        cross_attention_dim = 1280 if is_plus and is_sdxl and not is_faceid else output_cross_attention_dim
+        clip_extra_context_tokens = 16 if is_plus or is_portrait else 4
 
-        if cls.is_instant_id:
+        if is_instant_id:
             cross_attention_dim = output_cross_attention_dim
 
         if embeds is not None:
@@ -582,7 +594,7 @@ class IPAdapterApply:
             clip_embed = embeds[0].cpu()
             clip_embed_zeroed = embeds[1].cpu()
         else:
-            if cls.is_instant_id:
+            if is_instant_id:
                 insightface.det_model.input_size = (640, 640)  # reset the detection size
                 face_img = tensorToNP(image)
                 face_embed = []
@@ -602,7 +614,7 @@ class IPAdapterApply:
 
                 face_embed = torch.stack(face_embed, dim=0)
                 clip_embed = face_embed
-            elif cls.is_faceid:
+            elif is_faceid:
                 insightface.det_model.input_size = (640, 640)  # reset the detection size
                 face_img = tensorToNP(image)
                 face_embed = []
@@ -627,7 +639,7 @@ class IPAdapterApply:
 
                 neg_image = image_add_noise(image, noise) if noise > 0 else None
 
-                if cls.is_plus:
+                if is_plus:
                     clip_embed = clip_vision.encode_image(image).penultimate_hidden_states
                     if noise > 0:
                         clip_embed_zeroed = clip_vision.encode_image(neg_image).penultimate_hidden_states
@@ -646,7 +658,7 @@ class IPAdapterApply:
                 clip_embed = clip_vision.encode_image(image)
                 neg_image = image_add_noise(image, noise) if noise > 0 else None
 
-                if cls.is_plus:
+                if is_plus:
                     clip_embed = clip_embed.penultimate_hidden_states
                     if noise > 0:
                         clip_embed_zeroed = clip_vision.encode_image(neg_image).penultimate_hidden_states
@@ -661,24 +673,27 @@ class IPAdapterApply:
 
         clip_embeddings_dim = clip_embed.shape[-1]
 
-        cls.ipadapter = IPAdapter(ipadapter, cross_attention_dim=cross_attention_dim, output_cross_attention_dim=output_cross_attention_dim, clip_embeddings_dim=clip_embeddings_dim, clip_extra_context_tokens=clip_extra_context_tokens, is_sdxl=cls.is_sdxl, is_plus=cls.is_plus, is_full=cls.is_full, is_faceid=cls.is_faceid, is_instant_id=cls.is_instant_id)
+        ipadapter_module = IPAdapter(ipadapter, cross_attention_dim=cross_attention_dim, output_cross_attention_dim=output_cross_attention_dim, clip_embeddings_dim=clip_embeddings_dim, clip_extra_context_tokens=clip_extra_context_tokens, is_sdxl=is_sdxl, is_plus=is_plus, is_full=is_full, is_faceid=is_faceid, is_instant_id=is_instant_id)
 
-        cls.ipadapter.to(cls.device, dtype=cls.dtype)
+        ipadapter_module.image_proj_model.to(device, dtype=dtype)
 
-        if cls.is_instant_id:
-            image_prompt_embeds, uncond_image_prompt_embeds = cls.ipadapter.get_image_embeds_instantid(face_embed.to(cls.device, dtype=cls.dtype))
-        elif cls.is_faceid and cls.is_plus:
-            image_prompt_embeds = cls.ipadapter.get_image_embeds_faceid_plus(face_embed.to(cls.device, dtype=cls.dtype), clip_embed.to(cls.device, dtype=cls.dtype), weight_v2, faceid_v2)
-            uncond_image_prompt_embeds = cls.ipadapter.get_image_embeds_faceid_plus(face_embed_zeroed.to(cls.device, dtype=cls.dtype), clip_embed_zeroed.to(cls.device, dtype=cls.dtype), weight_v2, faceid_v2)
+        if is_instant_id:
+            image_prompt_embeds, uncond_image_prompt_embeds = ipadapter_module.get_image_embeds_instantid(face_embed.to(device, dtype=dtype))
+        elif is_faceid and is_plus:
+            image_prompt_embeds = ipadapter_module.get_image_embeds_faceid_plus(face_embed.to(device, dtype=dtype), clip_embed.to(device, dtype=dtype), weight_v2, faceid_v2)
+            uncond_image_prompt_embeds = ipadapter_module.get_image_embeds_faceid_plus(face_embed_zeroed.to(device, dtype=dtype), clip_embed_zeroed.to(device, dtype=dtype), weight_v2, faceid_v2)
         else:
-            image_prompt_embeds, uncond_image_prompt_embeds = cls.ipadapter.get_image_embeds(clip_embed.to(cls.device, dtype=cls.dtype), clip_embed_zeroed.to(cls.device, dtype=cls.dtype))
+            image_prompt_embeds, uncond_image_prompt_embeds = ipadapter_module.get_image_embeds(clip_embed.to(device, dtype=dtype), clip_embed_zeroed.to(device, dtype=dtype))
 
-        image_prompt_embeds = image_prompt_embeds.to(cls.device, dtype=cls.dtype)
-        uncond_image_prompt_embeds = uncond_image_prompt_embeds.to(cls.device, dtype=cls.dtype)
+        ipadapter_module.image_proj_model = None
+        ipadapter_module.ip_layers.to(device, dtype=dtype)
+
+        image_prompt_embeds = image_prompt_embeds.to(device, dtype=dtype)
+        uncond_image_prompt_embeds = uncond_image_prompt_embeds.to(device, dtype=dtype)
 
         work_model = model.clone()
 
-        if cls.is_instant_id:
+        if is_instant_id:
 
             def modifier(cnet, x_noisy, t, cond, batched_number):
                 cond_mark = cond["transformer_options"]["cond_mark"][:, None, None].to(cond["c_crossattn"])  # cond is 0
@@ -689,15 +704,15 @@ class IPAdapterApply:
             work_model.add_controlnet_conditioning_modifier(modifier)
 
         if attn_mask is not None:
-            attn_mask = attn_mask.to(cls.device)
+            attn_mask = attn_mask.to(device)
 
         sigma_start = model.model.predictor.percent_to_sigma(start_at)
         sigma_end = model.model.predictor.percent_to_sigma(end_at)
 
         patch_kwargs = {
             "number": 0,
-            "weight": cls.weight,
-            "ipadapter": cls.ipadapter,
+            "weight": weight,
+            "ipadapter": ipadapter_module,
             "cond": image_prompt_embeds,
             "uncond": uncond_image_prompt_embeds,
             "weight_type": weight_type,
@@ -707,7 +722,7 @@ class IPAdapterApply:
             "unfold_batch": unfold_batch,
         }
 
-        if not cls.is_sdxl:
+        if not is_sdxl:
             for id in [1, 2, 4, 5, 7, 8]:  # id of input_blocks that have cross attention
                 set_model_patch_replace(work_model, patch_kwargs, ("input", id))
                 patch_kwargs["number"] += 1

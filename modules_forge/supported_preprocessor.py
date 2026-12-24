@@ -1,3 +1,5 @@
+from collections import OrderedDict
+
 import cv2
 import torch
 
@@ -98,7 +100,8 @@ add_supported_preprocessor(PreprocessorCanny())
 
 
 class PreprocessorClipVision(Preprocessor):
-    global_cache = {}
+    global_cache: OrderedDict[str, object] = OrderedDict()
+    max_cache_size: int = 1
 
     def __init__(self, name, url, filename):
         super().__init__()
@@ -109,21 +112,25 @@ class PreprocessorClipVision(Preprocessor):
         self.corp_image_with_a1111_mask_when_in_img2img_inpaint_tab = False
         self.show_control_mode = False
         self.sorting_priority = 1
-        self.clipvision = None
+        self._ckpt_path = None
 
     def load_clipvision(self):
-        if self.clipvision is not None:
-            return self.clipvision
+        if self._ckpt_path is None:
+            self._ckpt_path = load_file_from_url(url=self.url, model_dir=preprocessor_dir, file_name=self.filename)
+        ckpt_path = self._ckpt_path
 
-        ckpt_path = load_file_from_url(url=self.url, model_dir=preprocessor_dir, file_name=self.filename)
+        cache = PreprocessorClipVision.global_cache
+        if ckpt_path in cache:
+            cache.move_to_end(ckpt_path)
+            return cache[ckpt_path]
 
-        if ckpt_path in PreprocessorClipVision.global_cache:
-            self.clipvision = PreprocessorClipVision.global_cache[ckpt_path]
-        else:
-            self.clipvision = clipvision.load(ckpt_path)
-            PreprocessorClipVision.global_cache[ckpt_path] = self.clipvision
+        max_size = max(1, PreprocessorClipVision.max_cache_size)
+        while len(cache) >= max_size:
+            cache.popitem(last=False)
 
-        return self.clipvision
+        model = clipvision.load(ckpt_path)
+        cache[ckpt_path] = model
+        return model
 
     @torch.no_grad()
     def __call__(self, input_image, resolution, slider_1=None, slider_2=None, slider_3=None, **kwargs):

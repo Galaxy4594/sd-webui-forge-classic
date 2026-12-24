@@ -1,3 +1,4 @@
+import safetensors
 import torch
 import torch.nn.functional as F
 from lib_controllllite.lib_controllllite import LLLiteLoader
@@ -8,7 +9,6 @@ from lib_controllllite.lib_controllllite_anima import (
     map_blocks,
 )
 
-from backend.utils import load_torch_file
 from modules_forge.shared import add_supported_control_model
 from modules_forge.supported_controlnet import ControlModelPatcher
 
@@ -19,7 +19,10 @@ class ControlLLLiteAnimaPatcher(ControlModelPatcher):
     def try_build_from_state_dict(state_dict, ckpt_path):
         if not any(k.startswith("lllite_dit") for k in state_dict):
             return None
-        _, metadata = load_torch_file(ckpt_path, return_metadata=True)
+        metadata = None
+        if str(ckpt_path).lower().endswith((".safetensors", ".sft")):
+            with safetensors.safe_open(ckpt_path, framework="pt") as f:
+                metadata = f.metadata()
         inpaint_masked_input: bool = (metadata or {}).get("lllite.inpaint_masked_input", None) == "true"
         return ControlLLLiteAnimaPatcher(state_dict, inpaint=inpaint_masked_input)
 
@@ -28,6 +31,9 @@ class ControlLLLiteAnimaPatcher(ControlModelPatcher):
         self.state_dict = state_dict
         self._is_inpaint = inpaint
         self._lllite_net: ControlNetLLLiteDiT = None
+
+    def copy(self):
+        return ControlLLLiteAnimaPatcher(dict(self.state_dict), inpaint=self._is_inpaint)
 
     @staticmethod
     def _is_black_on_white(image: torch.Tensor) -> bool:
@@ -87,6 +93,9 @@ class ControlLLLitePatcher(ControlModelPatcher):
     def __init__(self, state_dict):
         super().__init__()
         self.state_dict = state_dict
+
+    def copy(self):
+        return ControlLLLitePatcher(dict(self.state_dict))
 
     def process_before_every_sampling(self, process, cond, mask, *args, **kwargs):
         unet = process.sd_model.forge_objects.unet

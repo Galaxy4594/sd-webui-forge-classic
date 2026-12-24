@@ -1,6 +1,5 @@
 import glob
 import os.path
-from copy import deepcopy
 from typing import OrderedDict
 
 import torch
@@ -33,7 +32,7 @@ def get_loaded_vae_hash() -> str:
     if loaded_vae_file is None:
         return None
 
-    sha256 = hashes.sha256(loaded_vae_file, "vae")
+    sha256 = hashes.sha256(loaded_vae_file, f"vae/{os.path.basename(loaded_vae_file)}")
     return sha256[0:10] if sha256 else None
 
 
@@ -41,7 +40,7 @@ def store_base_vae(model):
     global base_vae, checkpoint_info
     assert loaded_vae_file is None
     memory_management.logger.debug("Storing Original VAE...")
-    base_vae = deepcopy(model.first_stage_model.state_dict())
+    base_vae = {k: v.detach().cpu().clone() for k, v in model.first_stage_model.state_dict().items()}
     checkpoint_info = model.sd_checkpoint_info
 
 
