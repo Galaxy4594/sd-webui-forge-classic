@@ -142,10 +142,12 @@ def rotate_half(x):
 
 
 def apply_rotary_pos_emb_vision(q, k, cos, sin):
+    orig_dtype = q.dtype
     cos, sin = cos.unsqueeze(-2).float(), sin.unsqueeze(-2).float()
-    q_embed = (q * cos) + (rotate_half(q) * sin)
-    k_embed = (k * cos) + (rotate_half(k) * sin)
-    return q_embed, k_embed
+    q_f, k_f = q.float(), k.float()
+    q_embed = (q_f * cos) + (rotate_half(q_f) * sin)
+    k_embed = (k_f * cos) + (rotate_half(k_f) * sin)
+    return q_embed.to(orig_dtype), k_embed.to(orig_dtype)
 
 
 class VisionRotaryEmbedding(nn.Module):
@@ -195,6 +197,7 @@ class VisionAttention(nn.Module):
         position_embeddings: Optional[Tuple[torch.Tensor, torch.Tensor]] = None,
         cu_seqlens=None,
         optimized_attention=None,
+        lengths: Optional[list[int]] = None,
     ) -> torch.Tensor:
         if hidden_states.dim() == 2:
             seq_length, _ = hidden_states.shape
@@ -215,8 +218,9 @@ class VisionAttention(nn.Module):
         key_states = key_states.transpose(0, 1).unsqueeze(0)
         value_states = value_states.transpose(0, 1).unsqueeze(0)
 
-        lengths = cu_seqlens[1:] - cu_seqlens[:-1]
-        splits = [torch.split(tensor, lengths.tolist(), dim=2) for tensor in (query_states, key_states, value_states)]
+        if lengths is None:
+            lengths = (cu_seqlens[1:] - cu_seqlens[:-1]).tolist()
+        splits = [torch.split(tensor, lengths, dim=2) for tensor in (query_states, key_states, value_states)]
 
         attn_outputs = [optimized_attention(q, k, v, self.num_heads, skip_reshape=True) for q, k, v in zip(*splits)]
         attn_output = torch.cat(attn_outputs, dim=1)
@@ -252,10 +256,11 @@ class VisionBlock(nn.Module):
         position_embeddings: Optional[Tuple[torch.Tensor, torch.Tensor]] = None,
         cu_seqlens=None,
         optimized_attention=None,
+        lengths: Optional[list[int]] = None,
     ) -> torch.Tensor:
         residual = hidden_states
         hidden_states = self.norm1(hidden_states)
-        hidden_states = self.attn(hidden_states, position_embeddings, cu_seqlens, optimized_attention)
+        hidden_states = self.attn(hidden_states, position_embeddings, cu_seqlens, optimized_attention, lengths=lengths)
         hidden_states = residual + hidden_states
 
         residual = hidden_states
@@ -398,12 +403,17 @@ class Qwen2VLVisionTransformer(nn.Module):
         )
         cu_seqlens = F.pad(cu_seqlens, (1, 0), value=0)
 
+        full_lengths = (cu_seqlens[1:] - cu_seqlens[:-1]).tolist()
+        window_lengths = (cu_window_seqlens[1:] - cu_window_seqlens[:-1]).tolist()
+
         for i, block in enumerate(self.blocks):
             if i in self.fullatt_block_indexes:
                 cu_seqlens_now = cu_seqlens
+                lengths_now = full_lengths
             else:
                 cu_seqlens_now = cu_window_seqlens
-            hidden_states = block(hidden_states, position_embeddings, cu_seqlens_now, optimized_attention=attention_function)
+                lengths_now = window_lengths
+            hidden_states = block(hidden_states, position_embeddings, cu_seqlens_now, optimized_attention=attention_function, lengths=lengths_now)
 
         hidden_states = self.merger(hidden_states)
         return hidden_states

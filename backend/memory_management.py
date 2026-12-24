@@ -347,6 +347,10 @@ if args.autotune and torch.cuda.is_available() and torch.backends.cudnn.is_avail
     torch.backends.cudnn.benchmark = True
     logger.info("benchmark: {}".format(torch.backends.cudnn.benchmark))
 
+if is_nvidia() and not args.deterministic:
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.backends.cudnn.allow_tf32 = True
+
 try:
     if torch_version_numeric >= (2, 5):
         torch.backends.cuda.allow_fp16_bf16_reduction_math_sdp(True)
@@ -413,15 +417,18 @@ if "rtx" in torch_device_name.lower() and not args.cuda_malloc:
 
 def bake_gguf_model(model):
     if getattr(model, "gguf_baked", False):
-        return
+        return model
 
+    baked_any = False
     for p in model.parameters():
         gguf_cls = getattr(p, "gguf_cls", None)
         if gguf_cls is not None:
             gguf_cls.bake(p)
+            baked_any = True
 
-    global signal_empty_cache
-    signal_empty_cache = True
+    if baked_any:
+        global signal_empty_cache
+        signal_empty_cache = True
 
     model.gguf_baked = True
     return model
@@ -480,6 +487,13 @@ class LoadedModel:
             return self.model_memory()
 
     def model_load(self, lowvram_model_memory=0, force_patch_weights=False):
+        real_model = self.model.model
+        if not getattr(real_model, "gguf_baked", False):
+            had_gguf = any(getattr(p, "gguf_cls", None) is not None for p in real_model.parameters())
+            bake_gguf_model(real_model)
+            if had_gguf:
+                self.model.size = 0
+
         self.model.model_patches_to(self.device)
         self.model.model_patches_to(self.model.model_dtype())
 
@@ -488,10 +502,6 @@ class LoadedModel:
         if use_more_vram == 0:
             use_more_vram = 1e32
         self.model_use_more_vram(use_more_vram, force_patch_weights=force_patch_weights)
-
-        real_model = self.model.model
-
-        bake_gguf_model(real_model)
 
         self.real_model = weakref.ref(real_model)
         self.model_finalizer = weakref.finalize(real_model, cleanup_models)
@@ -509,9 +519,11 @@ class LoadedModel:
                 freed = self.model.partially_unload(self.model.offload_device, memory_to_free)
                 if freed >= memory_to_free:
                     return False
-        self.model.detach(unpatch_weights)
-        self.model_finalizer.detach()
-        self.model_finalizer = None
+        if self.model is not None:
+            self.model.detach(unpatch_weights)
+        if self.model_finalizer is not None:
+            self.model_finalizer.detach()
+            self.model_finalizer = None
         self.real_model = None
         return True
 
@@ -1407,6 +1419,7 @@ def unload_model(model: "ModelPatcher") -> bool:
 
     if index is not None:
         mdl = current_loaded_models.pop(index)
+        mdl.model_unload()
         del mdl
         return True
 
@@ -1493,6 +1506,7 @@ def sync_stream(device: torch.device, stream):
 
 
 PINNED_MEMORY = {}
+PINNED_FINALIZERS: dict[int, weakref.finalize] = {}
 PINNING_ALLOWED_TYPES = ("Parameter", "ParameterGGUF")
 
 TOTAL_PINNED_MEMORY = 0
@@ -1514,6 +1528,22 @@ def discard_cuda_async_error():
         _ = a + b
         synchronize()
     except torch.AcceleratorError:
+        pass
+
+
+def _finalize_unpin(ptr: int):
+    global TOTAL_PINNED_MEMORY
+    size = PINNED_MEMORY.pop(ptr, None)
+    PINNED_FINALIZERS.pop(ptr, None)
+    if size is None:
+        return
+    TOTAL_PINNED_MEMORY -= size
+    if len(PINNED_MEMORY) == 0:
+        TOTAL_PINNED_MEMORY = 0
+    try:
+        if torch.cuda.cudart().cudaHostUnregister(ptr) != 0:
+            discard_cuda_async_error()
+    except Exception:
         pass
 
 
@@ -1539,12 +1569,15 @@ def pin_memory(tensor):
         return False
 
     ptr = tensor.data_ptr()
-    if ptr == 0:
+    if ptr == 0 or ptr in PINNED_MEMORY:
         return False
 
     if torch.cuda.cudart().cudaHostRegister(ptr, size, 1) == 0:
         PINNED_MEMORY[ptr] = size
         TOTAL_PINNED_MEMORY += size
+        fin = weakref.finalize(tensor.untyped_storage(), _finalize_unpin, ptr)
+        fin.atexit = False
+        PINNED_FINALIZERS[ptr] = fin
         return True
     else:
         discard_cuda_async_error()
@@ -1574,6 +1607,9 @@ def unpin_memory(tensor):
         TOTAL_PINNED_MEMORY -= PINNED_MEMORY.pop(ptr)
         if len(PINNED_MEMORY) == 0:
             TOTAL_PINNED_MEMORY = 0
+        fin = PINNED_FINALIZERS.pop(ptr, None)
+        if fin is not None:
+            fin.detach()
         return True
     else:
         discard_cuda_async_error()

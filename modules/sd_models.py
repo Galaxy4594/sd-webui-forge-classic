@@ -352,9 +352,9 @@ def forge_model_reload():
         if getattr(model_data.sd_model, "end_image", None) is not None:
             _last_frame = model_data.sd_model.end_image.clone()
 
+        memory_management.unload_all_models()
         model_data.sd_model = None
         model_data.forge_hash = ""
-        memory_management.unload_all_models()
         memory_management.soft_empty_cache()
         gc.collect()
 

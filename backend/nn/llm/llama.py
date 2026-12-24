@@ -8,7 +8,18 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from backend.memory_management import pytorch_attention_enabled, text_encoder_device
+from backend.args import args
+from backend.memory_management import (
+    pytorch_attention_enabled,
+    should_use_bf16,
+    text_encoder_device,
+)
+
+
+def _llm_vision_dtype(device: torch.device) -> torch.dtype:
+    if not args.fp32_text_enc and should_use_bf16(device):
+        return torch.bfloat16
+    return torch.float32
 
 if pytorch_attention_enabled():
     from backend.attention import attention_pytorch as attention_function
@@ -599,7 +610,7 @@ class Qwen25_7BVLI(BaseLlama, nn.Module):
     def preprocess_embed(self, embed, device):
         if embed["type"] == "image":
             image, grid = qwen_vl.process_qwen2vl_images(embed["data"])
-            return self.visual(image.to(device, dtype=torch.float32), grid), grid
+            return self.visual(image.to(device, dtype=_llm_vision_dtype(device)), grid), grid
         return None, None
 
     def forward(self, x, attention_mask=None, embeds=None, num_tokens=None, intermediate_output=None, final_layer_norm_intermediate=True, dtype=None, embeds_info=[]):
@@ -672,7 +683,8 @@ class Qwen3VL(BaseLlama, nn.Module):
     def preprocess_embed(self, embed, device):
         if embed["type"] == "image":
             image, grid = qwen_vl.process_qwen2vl_images(embed["data"], patch_size=16, image_mean=[0.5, 0.5, 0.5], image_std=[0.5, 0.5, 0.5])
-            merged, deepstack = self.visual(image.to(text_encoder_device(), dtype=torch.float32), grid)
+            te_device = text_encoder_device()
+            merged, deepstack = self.visual(image.to(te_device, dtype=_llm_vision_dtype(te_device)), grid)
             return merged.to(device), {"grid": grid, "deepstack": [features.to(device) for features in deepstack]}
         return None, None
 
@@ -1047,7 +1059,7 @@ class Qwen35_9B(BaseLlama, nn.Module):
     def preprocess_embed(self, embed, device):
         if embed["type"] == "image":
             image, grid = qwen_vl.process_qwen2vl_images(embed["data"], patch_size=16, image_mean=[0.5, 0.5, 0.5], image_std=[0.5, 0.5, 0.5])
-            return self.visual(image.to(device, dtype=torch.float32), grid), grid
+            return self.visual(image.to(device, dtype=_llm_vision_dtype(device)), grid), grid
         return None, None
 
     def forward(self, input_ids, attention_mask=None, embeds=None, num_tokens=None, intermediate_output=None, final_layer_norm_intermediate=True, dtype=None, embeds_info=[], **kwargs):

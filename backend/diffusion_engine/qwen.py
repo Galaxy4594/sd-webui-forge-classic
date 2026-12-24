@@ -45,8 +45,6 @@ class QwenImage(ForgeDiffusionEngine):
 
     @torch.inference_mode()
     def get_learned_conditioning(self, prompt: "SdConditioning"):
-        memory_management.load_model_gpu(self.forge_objects.clip.patcher)
-
         if not prompt.is_negative_prompt:
             _references = [*self.ref_latents]
             if self.ini_latent is not None:
@@ -58,6 +56,7 @@ class QwenImage(ForgeDiffusionEngine):
             else:
                 dynamic_args.ref_latents.clear()
 
+        memory_management.load_model_gpu(self.forge_objects.clip.patcher)
         return self.text_processing_engine_qwen(prompt)
 
     @torch.inference_mode()
@@ -70,6 +69,7 @@ class QwenImage(ForgeDiffusionEngine):
             image_prompts.append(p)
 
         dynamic_args.ref_latents = ref_latents.copy()
+        memory_management.load_model_gpu(self.forge_objects.clip.patcher)
         return self.text_processing_engine_qwen(["\n".join([*image_prompts, *prompt])], images=images_vl)
 
     @torch.inference_mode()

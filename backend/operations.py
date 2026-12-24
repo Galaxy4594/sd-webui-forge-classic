@@ -131,6 +131,9 @@ def weights_manual_cast(
     weight_has_function: bool = len(layer.weight_function) > 0 or weight_fn is not None
     bias_has_function: bool = len(layer.bias_function) > 0 or bias_fn is not None
 
+    need_weight_copy: bool = len(layer.weight_function) > 0 and (weight_fn is None or getattr(layer.weight, "gguf_cls", None) is None)
+    need_bias_copy: bool = len(layer.bias_function) > 0 or (bias_fn is not None and getattr(layer.bias, "gguf_cls", None) is None)
+
     weight_args = dict(device=target_device, dtype=dtype or target_dtype, non_blocking=non_blocking)
     if skip_weight_dtype or weight_has_function:
         weight_args.pop("dtype")
@@ -139,7 +142,8 @@ def weights_manual_cast(
     if skip_bias_dtype or bias_has_function:
         bias_args.pop("dtype")
 
-    if stream.should_use_stream():
+    needs_offload = (layer.weight is not None and layer.weight.device != target_device) or (layer.bias is not None and layer.bias.device != target_device)
+    if needs_offload and stream.should_use_stream():
         offload_stream = memory_management.get_offload_stream(target_device)
         context = stream.stream_context()(offload_stream)
     else:
@@ -150,7 +154,7 @@ def weights_manual_cast(
         weight = memory_management.cast_to(
             layer.weight,
             **weight_args,
-            copy=weight_has_function,
+            copy=need_weight_copy,
             context=context if layer.weight.device != target_device else None,
         )
 
@@ -158,11 +162,12 @@ def weights_manual_cast(
         bias = memory_management.cast_to(
             layer.bias,
             **bias_args,
-            copy=bias_has_function,
+            copy=need_bias_copy,
             context=context if layer.bias.device != target_device else None,
         )
 
-    memory_management.sync_stream(target_device, offload_stream)
+    if offload_stream is not None:
+        memory_management.sync_stream(target_device, offload_stream)
 
     weight_a = weight
     bias_a = bias
@@ -368,7 +373,7 @@ class ForgeOperations:
             return None
 
         def forward(self, x):
-            if self.parameters_manual_cast:
+            if self.parameters_manual_cast or (self.weight is not None and self.weight.dtype != x.dtype):
                 weight, bias, signal = weights_manual_cast(self, x)
                 with main_stream_worker(weight, bias, signal):
                     return torch.nn.functional.rms_norm(x, self.normalized_shape, (weight + 1.0) if self.add else weight, self.eps)
@@ -381,6 +386,8 @@ class ForgeOperations:
 
         def __init__(self, *args, **kwargs):
             kwargs["device"] = current_device
+            if current_dtype in (torch.float16, torch.bfloat16, torch.float32):
+                kwargs["dtype"] = current_dtype
             super().__init__(*args, **kwargs)
             self.parameters_manual_cast = current_manual_cast_enabled
             self.bias = None
@@ -402,6 +409,9 @@ class ForgeOperations:
 
 
 from backend.operations_gguf import dequantize_tensor
+from modules_forge.packages.gguf import quants as gguf_quants
+
+_TRITON_KQUANTS = (gguf_quants.Q2_K, gguf_quants.Q3_K, gguf_quants.Q4_K, gguf_quants.Q5_K, gguf_quants.Q6_K)
 
 
 def _gguf_nvfp4_to_tensorcore(weight, device, dtype):
@@ -485,14 +495,17 @@ class ForgeOperationsGGUF(ForgeOperations):
                     output = output.reshape((*input_shape[:-1], self.weight.shape[0]))
                 return output
 
-            weight_fn = (lambda weight: dequantize_tensor(weight, input=x)) if args.enable_triton_backend else dequantize_tensor
+            if args.enable_triton_backend and getattr(self.weight, "gguf_cls", None) in _TRITON_KQUANTS:
+                weight_fn = lambda weight: dequantize_tensor(weight, input=x)
+            else:
+                weight_fn = dequantize_tensor
             weight, bias, signal = weights_manual_cast(self, x, weight_fn=weight_fn, skip_bias_dtype=True)
             with main_stream_worker(weight, bias, signal):
                 return torch.nn.functional.linear(x, weight, bias)
 
     class Conv2d(torch.nn.Conv2d, ForgeWeights):
         def __init__(self, *args, **kwargs):
-            kwargs["device"] = current_device
+            kwargs["device"] = "meta"
             kwargs["dtype"] = current_dtype
             super().__init__(*args, **kwargs)
             self._initial_device = current_device
@@ -526,8 +539,9 @@ class ForgeOperationsGGUF(ForgeOperations):
 
     class Embedding(torch.nn.Embedding, ForgeWeights):
         def __init__(self, *args, **kwargs):
-            kwargs["device"] = current_device
-            kwargs["dtype"] = current_dtype
+            kwargs["device"] = "meta"
+            if current_dtype in (torch.float16, torch.bfloat16, torch.float32):
+                kwargs["dtype"] = current_dtype
             super().__init__(*args, **kwargs)
             self._initial_device = current_device
             self._computation_dtype = current_dtype if current_dtype in (torch.float16, torch.bfloat16) else torch.float16
