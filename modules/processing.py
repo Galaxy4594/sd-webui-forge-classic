@@ -43,6 +43,14 @@ opt_C = 4
 opt_f = 8
 
 
+def _maybe_torch_gc():
+    if memory_management.signal_empty_cache or memory_management.vram_state in (
+        memory_management.VRAMState.LOW_VRAM,
+        memory_management.VRAMState.NO_VRAM,
+    ):
+        devices.torch_gc()
+
+
 def setup_color_correction(image: Image.Image) -> np.ndarray:
     correction_target = cv2.cvtColor(np.asarray(image.copy(), dtype=np.uint8), cv2.COLOR_RGB2LAB)
     return correction_target
@@ -871,7 +879,7 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
     else:
         assert p.prompt is not None
 
-    devices.torch_gc()
+    _maybe_torch_gc()
 
     seed = get_fixed_seed(p.seed)
     subseed = get_fixed_seed(p.subseed)
@@ -1018,7 +1026,7 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
             del samples_ddim
 
             devices.test_for_nans(x_samples_ddim)
-            devices.torch_gc()
+            _maybe_torch_gc()
 
             state.nextjob()
 
@@ -1100,10 +1108,11 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
                     p.scripts.postprocess_image_after_composite(p, pp)
                     image = pp.image
 
-                if save_samples:
-                    images.save_image(image, p.outpath_samples, "", p.seeds[i], p.prompts[i], opts.samples_format, info=infotext(i), p=p)
-
                 text = infotext(i)
+
+                if save_samples:
+                    images.save_image(image, p.outpath_samples, "", p.seeds[i], p.prompts[i], opts.samples_format, info=text, p=p)
+
                 infotexts.append(text)
                 if opts.enable_pnginfo:
                     image.info["parameters"] = text
@@ -1113,14 +1122,14 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
                     if opts.return_mask or opts.save_mask:
                         image_mask = mask_for_overlay.convert("RGB")
                         if save_samples and opts.save_mask:
-                            images.save_image(image_mask, p.outpath_samples, "", p.seeds[i], p.prompts[i], opts.samples_format, info=infotext(i), p=p, suffix="-mask")
+                            images.save_image(image_mask, p.outpath_samples, "", p.seeds[i], p.prompts[i], opts.samples_format, info=text, p=p, suffix="-mask")
                         if opts.return_mask:
                             output_images.append(image_mask)
 
                     if opts.return_mask_composite or opts.save_mask_composite:
                         image_mask_composite = Image.composite(original_denoised_image.convert("RGBA").convert("RGBa"), Image.new("RGBa", image.size), images.resize_image(2, mask_for_overlay, image.width, image.height).convert("L")).convert("RGBA")
                         if save_samples and opts.save_mask_composite:
-                            images.save_image(image_mask_composite, p.outpath_samples, "", p.seeds[i], p.prompts[i], opts.samples_format, info=infotext(i), p=p, suffix="-mask-composite")
+                            images.save_image(image_mask_composite, p.outpath_samples, "", p.seeds[i], p.prompts[i], opts.samples_format, info=text, p=p, suffix="-mask-composite")
                         if opts.return_mask_composite:
                             output_images.append(image_mask_composite)
 
@@ -1130,7 +1139,7 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
 
             del x_samples_ddim
 
-            devices.torch_gc()
+            _maybe_torch_gc()
 
             if n == 0 and not cmd_opts.no_prompt_history:
                 with open(os.path.join(paths.data_path, "params.txt"), "w", encoding="utf8") as file:
@@ -1146,16 +1155,16 @@ def process_images_inner(p: StableDiffusionProcessing) -> Processed:
         unwanted_grid_because_of_img_count = len(output_images) < 2 and opts.grid_only_if_multiple
         if (opts.return_grid or opts.grid_save) and not p.do_not_save_grid and not unwanted_grid_because_of_img_count:
             grid = images.image_grid(output_images, p.batch_size)
+            grid_text = infotext(use_main_prompt=True)
 
             if opts.return_grid:
-                text = infotext(use_main_prompt=True)
-                infotexts.insert(0, text)
+                infotexts.insert(0, grid_text)
                 if opts.enable_pnginfo:
-                    grid.info["parameters"] = text
+                    grid.info["parameters"] = grid_text
                 output_images.insert(0, grid)
                 index_of_first_image = 1
             if opts.grid_save:
-                images.save_image(grid, p.outpath_grids, "grid", p.all_seeds[0], p.all_prompts[0], opts.grid_format, info=infotext(use_main_prompt=True), short_filename=not opts.grid_extended_filename, p=p, grid=True)
+                images.save_image(grid, p.outpath_grids, "grid", p.all_seeds[0], p.all_prompts[0], opts.grid_format, info=grid_text, short_filename=not opts.grid_extended_filename, p=p, grid=True)
 
     if not p.disable_extra_networks and p.extra_network_data:
         extra_networks.deactivate(p, p.extra_network_data)
@@ -1427,7 +1436,7 @@ class StableDiffusionProcessingTxt2Img(StableDiffusionProcessing):
         if shared.state.interrupted:
             return samples
 
-        devices.torch_gc()
+        _maybe_torch_gc()
         if (_shift := self.sd_model.set_shift(shift=self.hr_distilled_cfg)) is not None:
             self.extra_generation_params["Hires Shift"] = round(_shift, 2)
 
@@ -1932,7 +1941,7 @@ class StableDiffusionProcessingImg2Img(StableDiffusionProcessing):
             samples = blended_samples
 
         del x
-        devices.torch_gc()
+        _maybe_torch_gc()
 
         return samples
 

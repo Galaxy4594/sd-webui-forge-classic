@@ -11,8 +11,8 @@ from backend.attention import attention_function_vae
 from backend.nn._vae import ProcessLatent
 
 
-def nonlinearity(x):
-    return x * torch.sigmoid(x)
+def nonlinearity(x, inplace=False):
+    return F.silu(x, inplace=inplace)
 
 
 def Normalize(in_channels, num_groups=32):
@@ -205,7 +205,7 @@ class Encoder(nn.Module):
         h = self.mid.block_2(h, temb)
 
         h = self.norm_out(h)
-        h = nonlinearity(h)
+        h = nonlinearity(h, inplace=True)
         h = self.conv_out(h)
         return h
 
@@ -276,7 +276,7 @@ class Decoder(nn.Module):
             return h
 
         h = self.norm_out(h)
-        h = nonlinearity(h)
+        h = nonlinearity(h, inplace=True)
         h = self.conv_out(h, **kwargs)
         if self.tanh_out:
             h = torch.tanh(h)

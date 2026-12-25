@@ -202,14 +202,15 @@ class VAE:
         n.is_wan = self.is_wan
         return n
 
-    def decode_tiled_(self, samples, tile_x=64, tile_y=64, overlap=16):
+    def decode_tiled_(self, samples, tile_x=64, tile_y=64, overlap=16, scale_output=True):
         decode_fn = lambda a: self.first_stage_model.decode(a.to(self.vae_dtype).to(self.device)).float()
-        output = self.process_output((tiled_scale(samples, decode_fn, tile_x // 2, tile_y * 2, overlap, upscale_amount=self.upscale_ratio, out_channels=self.output_channels, output_device=self.output_device) + tiled_scale(samples, decode_fn, tile_x * 2, tile_y // 2, overlap, upscale_amount=self.upscale_ratio, out_channels=self.output_channels, output_device=self.output_device) + tiled_scale(samples, decode_fn, tile_x, tile_y, overlap, upscale_amount=self.upscale_ratio, out_channels=self.output_channels, output_device=self.output_device)) / 3.0)
-        return output
+        output = (tiled_scale(samples, decode_fn, tile_x // 2, tile_y * 2, overlap, upscale_amount=self.upscale_ratio, out_channels=self.output_channels, output_device=self.output_device) + tiled_scale(samples, decode_fn, tile_x * 2, tile_y // 2, overlap, upscale_amount=self.upscale_ratio, out_channels=self.output_channels, output_device=self.output_device) + tiled_scale(samples, decode_fn, tile_x, tile_y, overlap, upscale_amount=self.upscale_ratio, out_channels=self.output_channels, output_device=self.output_device)) / 3.0
+        return self.process_output(output) if scale_output else output.clamp_(-1.0, 1.0)
 
-    def decode_tiled_3d(self, samples, tile_t=999, tile_x=32, tile_y=32, overlap=(1, 8, 8)):
+    def decode_tiled_3d(self, samples, tile_t=999, tile_x=32, tile_y=32, overlap=(1, 8, 8), scale_output=True):
         decode_fn = lambda a: self.first_stage_model.decode(a.to(self.vae_dtype).to(self.device)).float()
-        return self.process_output(tiled_scale_multidim(samples, decode_fn, tile=(tile_t, tile_x, tile_y), overlap=overlap, upscale_amount=self.upscale_ratio, out_channels=self.output_channels, index_formulas=self.upscale_index_formula, output_device=self.output_device))
+        output = tiled_scale_multidim(samples, decode_fn, tile=(tile_t, tile_x, tile_y), overlap=overlap, upscale_amount=self.upscale_ratio, out_channels=self.output_channels, index_formulas=self.upscale_index_formula, output_device=self.output_device)
+        return self.process_output(output) if scale_output else output.clamp_(-1.0, 1.0)
 
     def encode_tiled_(self, pixel_samples, tile_x=512, tile_y=512, overlap=64):
         encode_fn = lambda a: self.first_stage_model.encode((self.process_input(a)).to(self.vae_dtype).to(self.device)).float()
@@ -223,9 +224,10 @@ class VAE:
         encode_fn = lambda a: self.first_stage_model.encode((self.process_input(a)).to(self.vae_dtype).to(self.device)).float()
         return tiled_scale_multidim(samples, encode_fn, tile=(tile_t, tile_x, tile_y), overlap=overlap, upscale_amount=self.downscale_ratio, out_channels=self.latent_channels, downscale=True, index_formulas=self.downscale_index_formula, output_device=self.output_device)
 
-    def decode(self, samples_in: torch.Tensor):
+    def decode(self, samples_in: torch.Tensor, output_device=None, scale_output: bool = True):
+        target_device = self.output_device if output_device is None else output_device
         if memory_management.VAE_ALWAYS_TILED:
-            return self.decode_tiled(samples_in).to(self.output_device)
+            return self.decode_tiled(samples_in, scale_output=scale_output).to(target_device)
 
         pixel_samples = None
         _tile = False
@@ -234,15 +236,25 @@ class VAE:
             memory_used = self.memory_used_decode(samples_in.shape, self.vae_dtype)
             memory_management.load_models_gpu([self.patcher], memory_required=memory_used)
             free_memory = memory_management.get_free_memory(self.device)
-            batch_number = int(free_memory / memory_used)
+            batch_number = int(free_memory / max(1, memory_used))
             batch_number = max(1, batch_number)
 
-            for x in range(0, samples_in.shape[0], batch_number):
-                samples = samples_in[x : x + batch_number].to(device=self.device, dtype=self.vae_dtype)
-                out = self.process_output(self.first_stage_model.decode(samples).to(device=self.output_device, dtype=torch.float32, copy=True))
-                if pixel_samples is None:
-                    pixel_samples = torch.empty((samples_in.shape[0],) + tuple(out.shape[1:]), device=self.output_device)
-                pixel_samples[x : x + batch_number] = out
+            if batch_number >= samples_in.shape[0]:
+                samples = samples_in.to(device=self.device, dtype=self.vae_dtype)
+                out = self.first_stage_model.decode(samples).to(device=target_device, dtype=torch.float32)
+                if out is samples_in:
+                    out = out.clone()
+                pixel_samples = self.process_output(out) if scale_output else out.clamp_(-1.0, 1.0)
+            else:
+                for x in range(0, samples_in.shape[0], batch_number):
+                    samples = samples_in[x : x + batch_number].to(device=self.device, dtype=self.vae_dtype)
+                    out = self.first_stage_model.decode(samples).to(device=target_device, dtype=torch.float32)
+                    if out is samples:
+                        out = out.clone()
+                    out = self.process_output(out) if scale_output else out.clamp_(-1.0, 1.0)
+                    if pixel_samples is None:
+                        pixel_samples = torch.empty((samples_in.shape[0],) + tuple(out.shape[1:]), device=target_device, dtype=out.dtype)
+                    pixel_samples[x : x + batch_number] = out
         except Exception as e:
             if not memory_management.is_oom(e):
                 raise e
@@ -250,13 +262,13 @@ class VAE:
             _tile = True
 
         if _tile:
+            pixel_samples = None
             memory_management.soft_empty_cache()
-            return self.decode_tiled(samples_in).to(self.output_device)
+            return self.decode_tiled(samples_in, scale_output=scale_output).to(target_device)
 
-        pixel_samples = pixel_samples.to(self.output_device).movedim(1, -1)
-        return pixel_samples
+        return pixel_samples.movedim(1, -1)
 
-    def decode_tiled(self, samples: torch.Tensor, tile_x: int = 64, tile_y: int = 64, overlap: int = 16):
+    def decode_tiled(self, samples: torch.Tensor, tile_x: int = 64, tile_y: int = 64, overlap: int = 16, scale_output: bool = True):
         memory_used = self.memory_used_decode(samples.shape, self.vae_dtype)
         memory_management.load_models_gpu([self.patcher], memory_required=memory_used)
 
@@ -264,6 +276,7 @@ class VAE:
             "tile_x": tile_x,
             "tile_y": tile_y,
             "overlap": overlap,
+            "scale_output": scale_output,
         }
 
         if not self.is_wan:

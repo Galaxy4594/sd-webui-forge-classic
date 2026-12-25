@@ -105,7 +105,9 @@ class ForgeDiffusionEngine:
     @torch.inference_mode()
     def decode_first_stage(self, x: torch.Tensor):
         sample = self.forge_objects.vae.first_stage_model.process_out(x)
-        sample = self.forge_objects.vae.decode(sample).movedim(-1, (2 if self.is_wan else 1)).mul_(2.0).sub_(1.0)
+        target_device = None if (memory_management.VAE_ALWAYS_TILED or self.is_wan) else x.device
+        sample = self.forge_objects.vae.decode(sample, output_device=target_device, scale_output=False)
+        sample = sample.movedim(-1, (2 if self.is_wan else 1))
         return sample.to(x)
 
     def is_webui_legacy_model(self):

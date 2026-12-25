@@ -131,12 +131,7 @@ def single_sample_to_image(sample, approximation=None):
     if x_sample.ndim == 4:
         x_sample = x_sample.squeeze(0)
 
-    x_sample = x_sample.cpu()
-    x_sample.mul_(255.0)
-    x_sample.round_()
-    x_sample.clamp_(0.0, 255.0)
-    x_sample = x_sample.to(torch.uint8)
-    x_sample = np.moveaxis(x_sample.numpy(), 0, 2)
+    x_sample = x_sample.mul_(255.0).round_().clamp_(0.0, 255.0).to(torch.uint8).movedim(0, 2).contiguous().cpu().numpy()
 
     return Image.fromarray(x_sample)
 
@@ -178,12 +173,7 @@ def frames_to_gif(frames: list[Image.Image], fps=16):
 
 def sample_to_video(samples, approximation=None):
     x_sample = samples_to_images_tensor(samples, approximation)[0] * 0.5 + 0.5
-
-    x_sample = x_sample.cpu()
-    x_sample.mul_(255.0)
-    x_sample.round_()
-    x_sample.clamp_(0.0, 255.0)
-    x_sample = x_sample.to(torch.uint8)
+    x_sample = x_sample.mul_(255.0).round_().clamp_(0.0, 255.0).to(torch.uint8).cpu()
 
     frames = [Image.fromarray(np.moveaxis(_sample.numpy(), 0, 2)) for _sample in x_sample]
     return frames_to_gif(frames)

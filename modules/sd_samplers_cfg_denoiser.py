@@ -166,7 +166,7 @@ class CFGDenoiser(torch.nn.Module):
         cfg_after_cfg_callback(after_cfg_callback_params)
         denoised = after_cfg_callback_params.x
 
-        sd_samplers_common.store_latent(denoised.detach().clone())
+        sd_samplers_common.store_latent(denoised.detach())
 
         self.step += 1
 

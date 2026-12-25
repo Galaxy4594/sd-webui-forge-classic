@@ -140,6 +140,7 @@ class State:
         log.info("Ending job %s (%.2f seconds)", self.job, duration)
         self.job = ""
         self.job_count = 0
+        self.current_latent = None
 
         devices.torch_gc()
 
@@ -150,14 +151,19 @@ class State:
         else:
             return shared.opts.show_progress_every_n_steps
 
+    def should_update_preview(self) -> bool:
+        if not shared.opts.live_previews_enable:
+            return False
+        interval: int = self._live_preview_interval(shared.opts.use_live_previews_percent)
+        if interval < 0:
+            return False
+        if self.sampling_step >= self.sampling_steps:
+            return False
+        return (self.sampling_step - self.current_image_sampling_step) >= interval
+
     @torch.inference_mode()
     def set_current_image(self):
-        interval: int = self._live_preview_interval(shared.opts.use_live_previews_percent)
-        if not shared.opts.live_previews_enable or interval < 0:
-            return
-        if self.sampling_step >= self.sampling_steps:
-            return
-        if self.sampling_step - self.current_image_sampling_step >= interval:
+        if self.should_update_preview():
             self.do_set_current_image()
 
     @torch.inference_mode()

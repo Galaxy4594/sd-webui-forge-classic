@@ -171,6 +171,9 @@ def compute_cond_indices(cond_or_uncond, sigmas):
     return cond_indices, uncond_indices
 
 
+_free_memory_cache: dict[tuple, int] = {}
+
+
 def calc_cond_uncond_batch(model, cond, uncond, x_in, timestep, model_options):
     out_cond = torch.zeros_like(x_in)
     out_count = torch.ones_like(x_in) * 1e-37
@@ -209,19 +212,24 @@ def calc_cond_uncond_batch(model, cond, uncond, x_in, timestep, model_options):
 
         if memory_management.signal_empty_cache:
             memory_management.soft_empty_cache()
+            _free_memory_cache.clear()
 
-        free_memory = memory_management.get_free_memory(x_in.device)
+        cache_key = (x_in.device, tuple(first_shape), len(to_batch_temp))
+        free_memory = _free_memory_cache.get(cache_key)
+        if free_memory is None:
+            free_memory = memory_management.get_free_memory(x_in.device)
+            _free_memory_cache[cache_key] = free_memory
 
-        if (not args.disable_gpu_warning) and x_in.device.type == "cuda":
-            free_memory_mb = free_memory / (1024.0 * 1024.0)
-            safe_memory_mb = 1536.0
-            if free_memory_mb < safe_memory_mb:
-                logger = memory_management.logger
+            if (not args.disable_gpu_warning) and x_in.device.type == "cuda":
+                free_memory_mb = free_memory / (1024.0 * 1024.0)
+                safe_memory_mb = 1536.0
+                if free_memory_mb < safe_memory_mb:
+                    logger = memory_management.logger
 
-                logger.warning("The current free memory for GPU is {:.2f} MB".format(free_memory_mb))
-                logger.warning("This number is lower than the safe threshold ; This may cause extreme slow performance")
-                logger.warning('You can add "--reserve-vram 2" to keep a larger headroom')
-                logger.warning('You can also (not recommended) add "--disable-gpu-warning" to remove this warning')
+                    logger.warning("The current free memory for GPU is {:.2f} MB".format(free_memory_mb))
+                    logger.warning("This number is lower than the safe threshold ; This may cause extreme slow performance")
+                    logger.warning('You can add "--reserve-vram 2" to keep a larger headroom')
+                    logger.warning('You can also (not recommended) add "--disable-gpu-warning" to remove this warning')
 
         for i in range(1, len(to_batch_temp) + 1):
             batch_amount = to_batch_temp[: len(to_batch_temp) // i]
@@ -279,20 +287,25 @@ def calc_cond_uncond_batch(model, cond, uncond, x_in, timestep, model_options):
         c["transformer_options"] = transformer_options
 
         batch_context = contextlib.nullcontext() if batch_indices is None else conditioning_batch(control, batch_indices, x_in.shape[0])
-        with batch_context:
-            if control is not None:
-                p = control
-                while p is not None:
-                    p.transformer_options = transformer_options
-                    p = p.previous_controlnet
-                control_cond = c.copy()  # get_control may change items in this dict, so we need to copy it
-                c["control"] = control.get_control(input_x, timestep_, control_cond, len(cond_or_uncond))
-                c["control_model"] = control
+        try:
+            with batch_context:
+                if control is not None:
+                    p = control
+                    while p is not None:
+                        p.transformer_options = transformer_options
+                        p = p.previous_controlnet
+                    control_cond = c.copy()  # get_control may change items in this dict, so we need to copy it
+                    c["control"] = control.get_control(input_x, timestep_, control_cond, len(cond_or_uncond))
+                    c["control_model"] = control
 
-            if "model_function_wrapper" in model_options:
-                output = model_options["model_function_wrapper"](model.apply_model, {"input": input_x, "timestep": timestep_, "c": c, "cond_or_uncond": cond_or_uncond}).chunk(batch_chunks)
-            else:
-                output = model.apply_model(input_x, timestep_, **c).chunk(batch_chunks)
+                if "model_function_wrapper" in model_options:
+                    output = model_options["model_function_wrapper"](model.apply_model, {"input": input_x, "timestep": timestep_, "c": c, "cond_or_uncond": cond_or_uncond}).chunk(batch_chunks)
+                else:
+                    output = model.apply_model(input_x, timestep_, **c).chunk(batch_chunks)
+        except Exception as e:
+            if memory_management.is_oom(e):
+                _free_memory_cache.clear()
+            raise
         del input_x
 
         rows = slice(None) if batch_indices is None else batch_indices
@@ -432,6 +445,7 @@ def sampling_function(self: "CFGDenoiser", denoiser_params: "CFGDenoiserParams",
 
 
 def sampling_prepare(unet: "UnetPatcher", x: torch.Tensor):
+    _free_memory_cache.clear()
     shape = list(x.shape)
     mem_shape = [(2 if shared.batch_cond_uncond else 1) * shape[0]] + shape[1:]
 
@@ -458,6 +472,7 @@ def sampling_prepare(unet: "UnetPatcher", x: torch.Tensor):
 
 
 def sampling_cleanup(unet: "UnetPatcher"):
+    _free_memory_cache.clear()
     for cnet in unet.list_controlnets():
         cnet.cleanup()
 
