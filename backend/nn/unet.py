@@ -174,6 +174,29 @@ class BasicTransformerBlock(nn.Module):
         return checkpoint(self._forward, (x, context, transformer_options), None, self.checkpoint)
 
     def _forward(self, x, context=None, transformer_options={}):
+        # Fast path when no transformer patches or patch replacements are active
+        if not transformer_options or (
+            not transformer_options.get("patches")
+            and not transformer_options.get("patches_replace")
+        ):
+            if self.ff_in:
+                x_skip = x
+                x = self.ff_in(self.norm_in(x))
+                if self.is_res:
+                    x += x_skip
+            n = self.norm1(x)
+            context_attn1 = context if self.disable_self_attn else None
+            n = self.attn1(n, context=context_attn1, transformer_options=transformer_options)
+            x += n
+            if self.attn2 is not None:
+                n = self.attn2(self.norm2(x), context=context, transformer_options=transformer_options)
+            x += n
+            x_skip = x if self.is_res else 0
+            x = self.ff(self.norm3(x))
+            if self.is_res:
+                x += x_skip
+            return x
+
         # Stolen from ComfyUI with some modifications
         extra_options = {}
         block = transformer_options.get("block", None)

@@ -123,9 +123,11 @@ class LoRAAdapter(WeightAdapterBase):
                 .transpose(0, 1)
             )
         try:
-            lora_diff = torch.mm(mat1.flatten(start_dim=1), mat2.flatten(start_dim=1)).reshape(weight.shape)
-            del mat1, mat2
+            mat1_flat = mat1.flatten(start_dim=1)
+            mat2_flat = mat2.flatten(start_dim=1)
             if dora_scale is not None:
+                lora_diff = torch.mm(mat1_flat, mat2_flat).reshape(weight.shape)
+                del mat1, mat2, mat1_flat, mat2_flat
                 weight = weight_decompose(
                     dora_scale,
                     weight,
@@ -136,7 +138,21 @@ class LoRAAdapter(WeightAdapterBase):
                     function,
                 )
             else:
-                weight += function(((strength * alpha) * lora_diff).type(weight.dtype))
+                scale = strength * alpha
+                if scale != 1.0 and intermediate_dtype == torch.float32:
+                    if mat1_flat.numel() <= mat2_flat.numel():
+                        mat1_flat = mat1_flat * scale
+                    else:
+                        mat2_flat = mat2_flat * scale
+                    lora_diff = torch.mm(mat1_flat, mat2_flat).reshape(weight.shape)
+                else:
+                    lora_diff = torch.mm(mat1_flat, mat2_flat).reshape(weight.shape)
+                    if scale != 1.0:
+                        lora_diff.mul_(scale)
+                del mat1, mat2, mat1_flat, mat2_flat
+                if lora_diff.dtype != weight.dtype:
+                    lora_diff = lora_diff.to(dtype=weight.dtype)
+                weight += function(lora_diff)
         except Exception as e:
             from backend.memory_management import is_oom
 

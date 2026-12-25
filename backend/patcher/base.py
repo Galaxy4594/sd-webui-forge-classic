@@ -108,6 +108,8 @@ class OnlineLoRAPatch:
 
 
 LOWVRAM_PATCH_ESTIMATE_MATH_FACTOR = 2
+_WeightBackup = collections.namedtuple("Dimension", ["weight", "inplace_update"])
+_STANDARD_FLOAT_DTYPES = (torch.float16, torch.bfloat16, torch.float32)
 
 
 def low_vram_patch_estimate_vram(model, key):
@@ -451,7 +453,7 @@ class ModelPatcher:
         inplace_update = self.weight_inplace_update or inplace_update
 
         if key not in self.backup and not return_weight:
-            self.backup[key] = collections.namedtuple("Dimension", ["weight", "inplace_update"])(weight.to(device=self.offload_device, copy=inplace_update), inplace_update)
+            self.backup[key] = _WeightBackup(weight.to(device=self.offload_device, copy=inplace_update), inplace_update)
 
         temp_dtype = memory_management.lora_compute_dtype(device_to) if key in self.patches else None
         if device_to is not None:
@@ -464,7 +466,10 @@ class ModelPatcher:
         out_weight = merge_lora_to_weight(self.patches[key], temp_weight, key) if key in self.patches else temp_weight
         if set_func is None:
             if key in self.patches:
-                out_weight = stochastic_rounding(out_weight, weight.dtype, seed=string_to_seed(key))
+                if weight.dtype in _STANDARD_FLOAT_DTYPES:
+                    out_weight = out_weight.to(dtype=weight.dtype)
+                else:
+                    out_weight = stochastic_rounding(out_weight, weight.dtype, seed=string_to_seed(key))
             if return_weight:
                 return out_weight
             elif inplace_update:
@@ -606,13 +611,15 @@ class ModelPatcher:
                 self.unpin_weight(key)
                 self.patch_weight_to_device(key, device_to=device_to)
 
-            memory_management.synchronize()
-
             logger.debug("lowvram: loaded module regularly {} {}".format(n, m))
             m.forge_patched_weights = True
 
+        non_blocking = memory_management.device_supports_non_blocking(device_to) if device_to is not None else False
         for x in load_completely:
-            x[2].to(device_to)
+            x[2].to(device_to, non_blocking=non_blocking)
+
+        if load_completely:
+            memory_management.synchronize()
 
         for x in offloaded:
             n = x[1]
@@ -628,7 +635,7 @@ class ModelPatcher:
             logger.info("loaded completely; {}{:.2f} MB loaded, full load: {}".format(usable_stat, mem_counter / (1024 * 1024), full_load))
             self.model.model_lowvram = False
             if full_load:
-                self.model.to(device_to)
+                self.model.to(device_to, non_blocking=non_blocking)
                 mem_counter = self.model_size()
 
         self.current_device = device_to

@@ -84,6 +84,28 @@ if memory_management.sage_enabled():
                     out = sageattn3_blackwell(q, k, v, is_causal=is_causal, attn_mask=attn_mask)
                     return out.transpose(1, 2) if tensor_layout == "NHD" else out
 
+    @torch.library.custom_op("sage_attention::sage_attn", mutates_args=())
+    def sage_attn_wrapper(
+        q: torch.Tensor,
+        k: torch.Tensor,
+        v: torch.Tensor,
+        attn_mask: torch.Tensor | None = None,
+        is_causal: bool = False,
+        tensor_layout: str = "NHD",
+    ) -> torch.Tensor:
+        return sageattn(q, k, v, attn_mask=attn_mask, is_causal=is_causal, tensor_layout=tensor_layout).contiguous()
+
+    @sage_attn_wrapper.register_fake
+    def sage_attn_fake(
+        q: torch.Tensor,
+        k: torch.Tensor,
+        v: torch.Tensor,
+        attn_mask: torch.Tensor | None = None,
+        is_causal: bool = False,
+        tensor_layout: str = "NHD",
+    ) -> torch.Tensor:
+        return q.new_empty(q.shape)
+
 
 if memory_management.flash_enabled():
     from flash_attn import flash_attn_func
@@ -315,7 +337,6 @@ def attention_pytorch(q, k, v, heads, mask=None, attn_precision=None, skip_resha
 
 
 @wrap_attn
-@torch.compiler.disable
 def attention_sage(q, k, v, heads, mask=None, attn_precision=None, skip_reshape=False, skip_output_reshape=False, **kwargs):
     in_dtype = v.dtype
     if torch.float32 in (q.dtype, k.dtype, v.dtype):
@@ -339,14 +360,17 @@ def attention_sage(q, k, v, heads, mask=None, attn_precision=None, skip_reshape=
         if mask.ndim == 3:
             mask = mask.unsqueeze(1)
 
-    _fallback: bool = ((not IS_SAGE_1) and dim_head > 128) or (IS_SAGE_1 and (dim_head not in (64, 96, 128)))
+    _fallback: bool = (not q.is_cuda) or ((not IS_SAGE_1) and dim_head > 128) or (IS_SAGE_1 and (dim_head not in (64, 96, 128)))
 
-    try:
-        if not _fallback:
-            out = sageattn(q, k, v, attn_mask=mask, is_causal=False, tensor_layout=tensor_layout).to(in_dtype)
-    except Exception as e:
-        logger.error(f"Error running sageattn: {e}")
-        _fallback = True
+    if not _fallback:
+        if torch.compiler.is_compiling():
+            out = sage_attn_wrapper(q, k, v, attn_mask=mask, is_causal=False, tensor_layout=tensor_layout).to(in_dtype)
+        else:
+            try:
+                out = sage_attn_wrapper(q, k, v, attn_mask=mask, is_causal=False, tensor_layout=tensor_layout).to(in_dtype)
+            except Exception as e:
+                logger.error(f"Error running sageattn: {e}")
+                _fallback = True
 
     if _fallback:
         if tensor_layout == "NHD":
@@ -369,7 +393,6 @@ def attention_sage(q, k, v, heads, mask=None, attn_precision=None, skip_reshape=
 
 
 @wrap_attn
-@torch.compiler.disable
 def attention_flash(q, k, v, heads, mask=None, attn_precision=None, skip_reshape=False, skip_output_reshape=False, **kwargs):
     if skip_reshape:
         b, _, _, dim_head = q.shape
@@ -387,20 +410,29 @@ def attention_flash(q, k, v, heads, mask=None, attn_precision=None, skip_reshape
         if mask.ndim == 3:
             mask = mask.unsqueeze(1)
 
-    try:
-        causal = kwargs.get("causal", False)
-        assert mask is None or causal
-        out = flash_attn_wrapper(
-            q.transpose(1, 2),
-            k.transpose(1, 2),
-            v.transpose(1, 2),
-            dropout_p=0.0,
-            causal=causal,
-        ).transpose(1, 2)
-        _fallback = False
-    except Exception as e:
-        logger.error(f"Error running flash_attn: {e}")
-        _fallback = True
+    causal = kwargs.get("causal", False)
+    _fallback = (mask is not None and not causal) or (not q.is_cuda) or (q.dtype not in (torch.float16, torch.bfloat16))
+    if not _fallback:
+        if torch.compiler.is_compiling():
+            out = flash_attn_wrapper(
+                q.transpose(1, 2),
+                k.transpose(1, 2),
+                v.transpose(1, 2),
+                dropout_p=0.0,
+                causal=causal,
+            ).transpose(1, 2)
+        else:
+            try:
+                out = flash_attn_wrapper(
+                    q.transpose(1, 2),
+                    k.transpose(1, 2),
+                    v.transpose(1, 2),
+                    dropout_p=0.0,
+                    causal=causal,
+                ).transpose(1, 2)
+            except Exception as e:
+                logger.error(f"Error running flash_attn: {e}")
+                _fallback = True
 
     if _fallback:
         out = operations.scaled_dot_product_attention(q, k, v, attn_mask=mask, dropout_p=0.0, is_causal=False)
