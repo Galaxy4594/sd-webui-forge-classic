@@ -1,3 +1,8 @@
+import os
+
+if os.name == "nt":
+    os.environ.setdefault("TQDM_ASCII", " \u258c\u2588")
+
 from modules import launch_utils
 
 args = launch_utils.args
