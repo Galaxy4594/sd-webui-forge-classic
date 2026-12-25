@@ -6,27 +6,66 @@ class GradioTextAreaBind {
     }
 
     set_value(value) {
-        if (this.sync_lock) return;
+        if (!this.target || this.sync_lock) return;
         this.sync_lock = true;
-        this.target.value = value;
-        this.previousValue = value;
-        const event = new Event("input", { bubbles: true });
-        Object.defineProperty(event, "target", { value: this.target });
-        this.target.dispatchEvent(event);
-        this.previousValue = value;
-        this.sync_lock = false;
+        try {
+            this.target.value = value;
+            this.previousValue = this.target.value;
+            const event = new Event("input", { bubbles: true });
+            Object.defineProperty(event, "target", { value: this.target });
+            this.target.dispatchEvent(event);
+            this.previousValue = this.target.value;
+        } finally {
+            this.sync_lock = false;
+        }
     }
 
     listen(callback) {
-        setInterval(() => {
-            if (this.target.value !== this.previousValue) {
-                this.previousValue = this.target.value;
-                if (this.sync_lock) return;
-                this.sync_lock = true;
-                callback(this.target.value);
-                this.sync_lock = false;
+        if (!this.target) return;
+        const bind = this;
+        const target = this.target;
+
+        const notify = () => {
+            const currentValue = target.value;
+            if (currentValue !== bind.previousValue) {
+                bind.previousValue = currentValue;
+                if (bind.sync_lock) return;
+                bind.sync_lock = true;
+                try {
+                    callback(currentValue);
+                } finally {
+                    bind.sync_lock = false;
+                }
             }
-        }, 100);
+        };
+
+        const protoDescriptor =
+            Object.getOwnPropertyDescriptor(target, "value") ||
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
+
+        if (protoDescriptor && protoDescriptor.get && protoDescriptor.set && protoDescriptor.configurable !== false) {
+            Object.defineProperty(target, "value", {
+                configurable: true,
+                enumerable: protoDescriptor.enumerable,
+                get() {
+                    return protoDescriptor.get.call(this);
+                },
+                set(val) {
+                    protoDescriptor.set.call(this, val);
+                    if (!bind.sync_lock) {
+                        queueMicrotask(notify);
+                    }
+                },
+            });
+        }
+
+        target.addEventListener("input", notify);
+        target.addEventListener("change", notify);
+
+        const observer = new MutationObserver(notify);
+        observer.observe(target, { childList: true, characterData: true, subtree: true });
+
+        notify();
     }
 }
 

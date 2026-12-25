@@ -132,27 +132,34 @@ def repair(grclass):
     if not getattr(grclass, "EVENTS", None):
         return
 
-    @wraps(grclass.__init__)
-    def __repaired_init__(self, *args, tooltip=None, source=None, original=grclass.__init__, **kwargs):
+    original = grclass.__init__
+    allowed_kwargs = frozenset(inspect.signature(original).parameters)
+    event_names = tuple(str(event) for event in grclass.EVENTS)
+
+    @wraps(original)
+    def __repaired_init__(self, *args, tooltip=None, source=None, original=original, **kwargs):
         if source:
             kwargs["sources"] = [source]
 
-        allowed_kwargs = inspect.signature(original).parameters
-        fixed_kwargs = {}
-        for k, v in kwargs.items():
-            if k in allowed_kwargs:
-                fixed_kwargs[k] = v
-            else:
-                warnings.warn(f"unexpected argument for {grclass.__name__}: {k}", GradioDeprecationWarning, stacklevel=2)
+        if kwargs:
+            fixed_kwargs = {}
+            for k, v in kwargs.items():
+                if k in allowed_kwargs:
+                    fixed_kwargs[k] = v
+                else:
+                    warnings.warn(f"unexpected argument for {grclass.__name__}: {k}", GradioDeprecationWarning, stacklevel=2)
+        else:
+            fixed_kwargs = kwargs
 
         original(self, *args, **fixed_kwargs)
 
         self.webui_tooltip = tooltip
 
-        for event in self.EVENTS:
-            replaced_event = getattr(self, str(event))
+        events = event_names if self.EVENTS is grclass.EVENTS else tuple(str(event) for event in self.EVENTS)
+        for event_name in events:
+            replaced_event = getattr(self, event_name)
             fun = EventWrapper(replaced_event)
-            setattr(self, str(event), fun)
+            setattr(self, event_name, fun)
 
     grclass.__init__ = __repaired_init__
     grclass.update = gr.update

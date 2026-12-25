@@ -197,7 +197,7 @@ def create_ui():
     reload_javascript()
 
     parameters_copypaste.reset()
-    main_entry.refresh_models()
+    main_entry.refresh_modules()
     main_entry.capture_callbacks()
 
     settings = ui_settings.UiSettings()

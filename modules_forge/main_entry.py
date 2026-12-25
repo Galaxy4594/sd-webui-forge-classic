@@ -76,9 +76,13 @@ def make_checkpoint_manager_ui():
         ckpt_list, vae_list = refresh_models()
         return [gr.update(choices=ckpt_list), gr.update(choices=vae_list)]
 
+    def load_model_list():
+        ckpt_list, vae_list = model_choices()
+        return [gr.update(choices=ckpt_list), gr.update(choices=vae_list)]
+
     refresh_button = ui_common.ToolButton(value=ui_common.refresh_symbol, elem_id="forge_refresh_checkpoint", tooltip="Refresh")
     _event_refresh = refresh_button.click(fn=refresh_model_list, outputs=[ui_checkpoint, ui_vae], queue=False)
-    _event_load = Context.root_block.load(fn=refresh_model_list, outputs=[ui_checkpoint, ui_vae], queue=False)
+    _event_load = Context.root_block.load(fn=load_model_list, outputs=[ui_checkpoint, ui_vae], queue=False)
 
     ui_forge_unet_dtype = gr.Dropdown(label="Diffusion in Low Bits", value=None, choices=list(forge_unet_storage_dtype_options.keys()), elem_id="forge_ui_dtype", tooltip="Quantize model weights in VRAM to save memory; Automatic is recommended for most setups")
 
@@ -87,11 +91,12 @@ def make_checkpoint_manager_ui():
     ui_forge_unet_dtype.input(dtype_change, inputs=[ui_forge_unet_dtype, ui_forge_preset], queue=False, show_progress=False)
 
 
-def find_files_with_extensions(base_path: os.PathLike, extensions: list[str]) -> dict[str, os.PathLike]:
+def find_files_with_extensions(base_path: os.PathLike, extensions: list[str] | tuple[str, ...]) -> dict[str, os.PathLike]:
     found_files = {}
+    ext_tuple = tuple(extensions)
     for root, _, files in os.walk(base_path):
         for file in files:
-            if any(file.endswith(ext) for ext in extensions):
+            if file.endswith(ext_tuple):
                 full_path = os.path.join(root, file)
                 found_files[file] = full_path
     return found_files
@@ -103,20 +108,17 @@ def model_choices() -> tuple[list[str], list[str]]:
     return checkpoints, list(modules)
 
 
-def refresh_models() -> tuple[list[str], list[str]]:
-    shared_items.refresh_checkpoints()
-    shared_items.refresh_vae_list()
-
+def refresh_modules() -> tuple[list[str], list[str]]:
     file_extensions = ("ckpt", "pt", "pth", "bin", "safetensors", "sft", "gguf")
 
     _module_list: dict[str, os.PathLike] = {}
     _module_map: dict[str, str] = {}
 
-    module_paths: set[os.PathLike] = {
+    module_paths: set[str] = {
         os.path.abspath(os.path.join(paths.models_path, "VAE")),
         os.path.abspath(os.path.join(paths.models_path, "text_encoder")),
-        *shared.cmd_opts.vae_dirs,
-        *shared.cmd_opts.text_encoder_dirs,
+        *(os.path.abspath(d) for d in shared.cmd_opts.vae_dirs),
+        *(os.path.abspath(d) for d in shared.cmd_opts.text_encoder_dirs),
     }
 
     for vae_path in module_paths:
@@ -134,6 +136,12 @@ def refresh_models() -> tuple[list[str], list[str]]:
     module_map.update((title, _module_map[title]) for title, _ in sorted_modules)
 
     return model_choices()
+
+
+def refresh_models() -> tuple[list[str], list[str]]:
+    shared_items.refresh_checkpoints()
+    shared_items.refresh_vae_list()
+    return refresh_modules()
 
 
 def refresh_model_loading_parameters(*, refresh: bool = True, disable_log: bool = False):

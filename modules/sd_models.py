@@ -188,20 +188,47 @@ def get_closet_checkpoint_match(search_string):
     return None
 
 
+def _compute_model_hash(filename):
+    import hashlib
+
+    with open(filename, "rb") as file:
+        m = hashlib.sha256()
+
+        file.seek(0x100000)
+        m.update(file.read(0x10000))
+        return m.hexdigest()[0:8]
+
+
 def model_hash(filename):
     """old hash that only looks at a small part of the file and is prone to collisions"""
 
     try:
-        with open(filename, "rb") as file:
-            import hashlib
-
-            m = hashlib.sha256()
-
-            file.seek(0x100000)
-            m.update(file.read(0x10000))
-            return m.hexdigest()[0:8]
+        st = os.stat(filename)
     except FileNotFoundError:
         return "NOFILE"
+
+    key = os.path.abspath(filename)
+    existing_cache = None
+    try:
+        existing_cache = cache.cache("model_hash")
+        entry = existing_cache.get(key)
+        if isinstance(entry, dict) and entry.get("mtime_ns") == st.st_mtime_ns and entry.get("size") == st.st_size and "value" in entry:
+            return entry["value"]
+    except Exception:
+        existing_cache = None
+
+    try:
+        value = _compute_model_hash(filename)
+    except FileNotFoundError:
+        return "NOFILE"
+
+    if existing_cache is not None:
+        try:
+            existing_cache[key] = {"mtime_ns": st.st_mtime_ns, "size": st.st_size, "value": value}
+        except Exception:
+            pass
+
+    return value
 
 
 def select_checkpoint():

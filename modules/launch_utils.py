@@ -159,10 +159,10 @@ def git_pull_recursive(dir):
                 print(f"Couldn't perform 'git pull' on repository in '{subdir}':\n{e.output.decode('utf-8').strip()}\n")
 
 
-def run_extension_installer(extension_dir):
+def run_extension_installer(extension_dir) -> bool:
     path_installer = os.path.join(extension_dir, "install.py")
     if not os.path.isfile(path_installer):
-        return
+        return False
 
     try:
         env = os.environ.copy()
@@ -173,10 +173,11 @@ def run_extension_installer(extension_dir):
             print(stdout)
     except Exception as e:
         errors.report(str(e))
+    return True
 
 
-def list_extensions(settings_file):
-    settings = {}
+def _load_settings(settings_file) -> dict[str, Any]:
+    settings: dict[str, Any] = {}
 
     try:
         with open(settings_file, "r", encoding="utf8") as file:
@@ -185,7 +186,15 @@ def list_extensions(settings_file):
         pass
     except Exception:
         errors.report(f'\nCould not load settings\nThe config file "{settings_file}" is likely corrupted\nIt has been moved to the "tmp/config.json"\nReverting config to default\n\n' "", exc_info=True)
+        os.makedirs(os.path.join(script_path, "tmp"), exist_ok=True)
         os.replace(settings_file, os.path.join(script_path, "tmp", "config.json"))
+
+    return settings
+
+
+def list_extensions(settings_file, settings: dict[str, Any] | None = None):
+    if settings is None:
+        settings = _load_settings(settings_file)
 
     disabled_extensions = set(settings.get("disabled_extensions", []) + always_disabled_extensions)
     disable_all_extensions = settings.get("disable_all_extensions", "none")
@@ -196,17 +205,9 @@ def list_extensions(settings_file):
     return [x for x in os.listdir(extensions_dir) if x not in disabled_extensions]
 
 
-def list_extensions_builtin(settings_file):
-    settings = {}
-
-    try:
-        with open(settings_file, "r", encoding="utf8") as file:
-            settings = json.load(file)
-    except FileNotFoundError:
-        pass
-    except Exception:
-        errors.report(f'\nCould not load settings\nThe config file "{settings_file}" is likely corrupted\nIt has been moved to the "tmp/config.json"\nReverting config to default\n\n' "", exc_info=True)
-        os.replace(settings_file, os.path.join(script_path, "tmp", "config.json"))
+def list_extensions_builtin(settings_file, settings: dict[str, Any] | None = None):
+    if settings is None:
+        settings = _load_settings(settings_file)
 
     disabled_extensions = set(settings.get("disabled_extensions", []))
     disable_all_extensions = settings.get("disable_all_extensions", "none")
@@ -217,32 +218,38 @@ def list_extensions_builtin(settings_file):
     return [x for x in os.listdir(extensions_builtin_dir) if x not in disabled_extensions]
 
 
-def run_extensions_installers(settings_file):
-    if not os.path.isdir(extensions_dir):
-        return
+def run_extensions_installers(settings_file) -> bool:
+    if not os.path.isdir(extensions_dir) and not os.path.isdir(extensions_builtin_dir):
+        return False
 
-    with startup_timer.subcategory("run extensions installers"):
-        for dirname_extension in list_extensions(settings_file):
-            logging.debug(f"Installing {dirname_extension}")
+    ran_any = False
+    settings = _load_settings(settings_file)
 
-            path = os.path.join(extensions_dir, dirname_extension)
+    if os.path.isdir(extensions_dir):
+        with startup_timer.subcategory("run extensions installers"):
+            for dirname_extension in list_extensions(settings_file, settings=settings):
+                logging.debug(f"Installing {dirname_extension}")
 
-            if os.path.isdir(path):
-                run_extension_installer(path)
-                startup_timer.record(dirname_extension)
+                path = os.path.join(extensions_dir, dirname_extension)
 
-    if not os.path.isdir(extensions_builtin_dir):
-        return
+                if os.path.isdir(path):
+                    if run_extension_installer(path):
+                        ran_any = True
+                    startup_timer.record(dirname_extension)
 
-    with startup_timer.subcategory("run extensions_builtin installers"):
-        for dirname_extension in list_extensions_builtin(settings_file):
-            logging.debug(f"Installing {dirname_extension}")
+    if os.path.isdir(extensions_builtin_dir):
+        with startup_timer.subcategory("run extensions_builtin installers"):
+            for dirname_extension in list_extensions_builtin(settings_file, settings=settings):
+                logging.debug(f"Installing {dirname_extension}")
 
-            path = os.path.join(extensions_builtin_dir, dirname_extension)
+                path = os.path.join(extensions_builtin_dir, dirname_extension)
 
-            if os.path.isdir(path):
-                run_extension_installer(path)
-                startup_timer.record(dirname_extension)
+                if os.path.isdir(path):
+                    if run_extension_installer(path):
+                        ran_any = True
+                    startup_timer.record(dirname_extension)
+
+    return ran_any
 
 
 re_requirement = re.compile(r"\s*(\S+)\s*==\s*([^\s;]+)\s*")
@@ -283,6 +290,93 @@ def requirements_met(requirements_file):
     return True
 
 
+def _get_gpu_driver_signature() -> str:
+    if os.name == "nt":
+        system_root = os.environ.get("SystemRoot", r"C:\Windows")
+        for dll in ("nvcuda.dll", "amdhip64.dll"):
+            dll_path = os.path.join(system_root, "System32", dll)
+            try:
+                st = os.stat(dll_path)
+                return f"{dll}:{st.st_mtime_ns}:{st.st_size}"
+            except OSError:
+                continue
+        return ""
+    for proc_path in ("/sys/module/nvidia/version", "/proc/driver/nvidia/version"):
+        try:
+            with open(proc_path, "r", encoding="utf8") as f:
+                return f.read().strip()
+        except OSError:
+            continue
+    return ""
+
+
+def _torch_check_sentinel_path() -> str:
+    cache_dir = os.environ.get("SD_WEBUI_CACHE_DIR", os.path.join(script_path, "cache"))
+    return os.path.join(cache_dir, "torch_gpu_check.json")
+
+
+def _torch_check_key() -> dict[str, str]:
+    try:
+        torch_ver = importlib.metadata.version("torch")
+    except Exception:
+        torch_ver = ""
+    return {
+        "python": os.path.abspath(python),
+        "torch": torch_ver,
+        "driver": _get_gpu_driver_signature(),
+        "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES", ""),
+        "hip_visible_devices": os.environ.get("HIP_VISIBLE_DEVICES", ""),
+    }
+
+
+def check_torch_gpu(*, force: bool = False) -> bool:
+    """Verify PyTorch can access a compute device, caching success in a lightweight sentinel.
+
+    Returns True when the subprocess check actually ran, False when skipped via matching sentinel.
+    """
+    sentinel_path = _torch_check_sentinel_path()
+    expected_key = _torch_check_key()
+
+    if not force and expected_key["torch"]:
+        try:
+            with open(sentinel_path, "r", encoding="utf8") as f:
+                cached = json.load(f)
+            if cached == expected_key:
+                return False
+        except (OSError, ValueError, TypeError):
+            pass
+
+    TORCH_CHECK: str = """
+import torch
+device = torch.accelerator.current_accelerator(check_available=True)
+assert device is not None
+x = torch.ones([1], device=device)
+y = x.mul(2.0).cpu()
+        """
+
+    success, err = check_run_python(TORCH_CHECK, return_error=True)
+    if not success:
+        try:
+            os.remove(sentinel_path)
+        except OSError:
+            pass
+        if "older driver" in str(err).lower():
+            raise SystemError("Please update your GPU driver or manually install older version of PyTorch")
+        if "no kernel image" in str(err).lower():
+            raise SystemError("Please manually install older version of PyTorch")
+        raise RuntimeError("PyTorch is not able to access any compute device (GPU)")
+
+    if expected_key["torch"]:
+        try:
+            os.makedirs(os.path.dirname(sentinel_path), exist_ok=True)
+            with open(sentinel_path, "w", encoding="utf8") as f:
+                json.dump(expected_key, f)
+        except OSError:
+            pass
+
+    return True
+
+
 def prepare_environment():
     torch_index_url = os.environ.get("TORCH_INDEX_URL", "https://download.pytorch.org/whl/cu134")
     torch_command = os.environ.get("TORCH_COMMAND", f"pip install torch==2.15.0+cu134 torchvision==0.29.2+cu134 --extra-index-url {torch_index_url}")
@@ -310,27 +404,17 @@ def prepare_environment():
     print(f"Python {sys.version}")
     print(f"Version: {tag}")
 
+    reinstalled_torch = False
     if args.reinstall_torch or not is_installed("torch") or not is_installed("torchvision"):
         run(f'"{python}" -m {torch_command}', "Installing PyTorch", "Couldn't install PyTorch", live=True)
         startup_timer.record("install torch")
+        reinstalled_torch = True
 
     if not args.skip_torch_cuda_test:
-        TORCH_CHECK: str = """
-import torch
-device = torch.accelerator.current_accelerator(check_available=True)
-assert device is not None
-x = torch.ones([1], device=device)
-y = x.mul(2.0).cpu()
-        """
-
-        success, err = check_run_python(TORCH_CHECK, return_error=True)
-        if not success:
-            if "older driver" in str(err).lower():
-                raise SystemError("Please update your GPU driver or manually install older version of PyTorch")
-            if "no kernel image" in str(err).lower():
-                raise SystemError("Please manually install older version of PyTorch")
-            raise RuntimeError("PyTorch is not able to access any compute device (GPU)")
-        startup_timer.record("torch GPU test")
+        if check_torch_gpu(force=reinstalled_torch or args.reinstall_torch):
+            startup_timer.record("torch GPU test")
+        else:
+            startup_timer.record("torch GPU test (cached)")
 
     if not is_installed("packaging"):
         run_pip(f"install {packaging_package}", "packaging")
@@ -410,14 +494,15 @@ y = x.mul(2.0).cpu()
         run_pip(f'install -r "{requirements_file}"', "requirements")
         startup_timer.record("install requirements")
 
+    ran_extension_installers = False
     if not args.skip_install:
-        run_extensions_installers(settings_file=args.ui_settings_file)
+        ran_extension_installers = bool(run_extensions_installers(settings_file=args.ui_settings_file))
 
     if args.update_all_extensions:
         git_pull_recursive(extensions_dir)
         startup_timer.record("update extensions")
 
-    if not requirements_met(requirements_file):
+    if (ran_extension_installers or args.update_all_extensions) and not requirements_met(requirements_file):
         run_pip(f'install -r "{requirements_file}"', "requirements")
         startup_timer.record("enforce requirements")
 

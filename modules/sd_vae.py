@@ -1,5 +1,4 @@
-import glob
-import os.path
+import os
 from typing import OrderedDict
 
 import torch
@@ -67,21 +66,35 @@ def get_filename(filepath: os.PathLike) -> str:
 
 def refresh_vae_list():
     vae_dict.clear()
-    paths = []
 
     file_extensions = ("ckpt", "pt", "pth", "bin", "safetensors", "sft", "gguf")
-
-    for ext in file_extensions:
-        paths.append(os.path.join(sd_models.model_path, f"**/*.vae.{ext}"))
-        paths.append(os.path.join(vae_path, f"**/*.{ext}"))
-
-    for _dir in shared.cmd_opts.vae_dirs:
-        for ext in file_extensions:
-            paths.append(os.path.join(_dir, f"**/*.{ext}"))
+    vae_only_suffixes = tuple(f".vae.{ext}" for ext in file_extensions)
+    all_suffixes = tuple(f".{ext}" for ext in file_extensions)
 
     candidates: set[str] = set()
-    for path in paths:
-        candidates.update(glob.iglob(path, recursive=True))
+
+    def _collect(base_dir: os.PathLike, suffixes: tuple[str, ...]):
+        if not base_dir or not os.path.isdir(base_dir):
+            return
+        for root, dirs, files in os.walk(base_dir, followlinks=True):
+            dirs[:] = [d for d in dirs if not d.startswith(".")]
+            for filename in files:
+                if filename.startswith("."):
+                    continue
+                if filename.lower().endswith(suffixes):
+                    candidates.add(os.path.join(root, filename))
+
+    _collect(sd_models.model_path, vae_only_suffixes)
+
+    seen_vae_dirs: set[str] = set()
+    for _dir in (vae_path, *shared.cmd_opts.vae_dirs):
+        if not _dir:
+            continue
+        norm_dir = os.path.normcase(os.path.abspath(_dir))
+        if norm_dir in seen_vae_dirs:
+            continue
+        seen_vae_dirs.add(norm_dir)
+        _collect(_dir, all_suffixes)
 
     for filepath in sorted(candidates, key=lambda path: shared.natural_sort_key(get_filename(path))):
         name = get_filename(filepath)
